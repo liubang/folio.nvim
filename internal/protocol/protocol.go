@@ -48,3 +48,12 @@ const (
 	TypeRender = "render"
 	TypeScroll = "scroll"
 )
+
+// WebSocket application-level close codes (4000-4999 are reserved for
+// application use by RFC 6455).
+const (
+	// CloseBufferClosed indicates the Neovim buffer's preview was explicitly
+	// closed (:FolioClose or buffer wipeout). Clients must not auto-reconnect
+	// on this code.
+	CloseBufferClosed = 4000
+)

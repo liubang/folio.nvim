@@ -2,16 +2,18 @@
 
 local M = {}
 
---- Locate the plugin root directory via Neovim's runtime path.
---- Returns the directory that contains lua/folio/init.lua.
+--- Locate the default Go sidecar binary inside the plugin directory via
+--- Neovim's runtime path. Handles Windows `.exe` suffix automatically.
 ---@return string
-local function find_plugin_dir()
+local function default_binary()
+  local name = vim.fn.has("win32") == 1 and "folio.exe" or "folio"
   local markers = vim.api.nvim_get_runtime_file("lua/folio/init.lua", false)
   if markers[1] then
     -- lua/folio/init.lua  →  strip 3 path components to get plugin root
-    return vim.fn.fnamemodify(markers[1], ":h:h:h")
+    local root = vim.fn.fnamemodify(markers[1], ":h:h:h")
+    return root .. "/build/" .. name
   end
-  return "."
+  return name
 end
 
 ---@class folio.Config
@@ -25,7 +27,7 @@ end
 M.config = {
   port = 0,
   debounce_ms = 150,
-  binary = "folio",
+  binary = default_binary(),
   auto_start = false,
   filetypes = { "markdown" },
 }
@@ -33,12 +35,15 @@ M.config = {
 --- setup(config?) — called by lazy.nvim or the user. Merges user config with defaults.
 ---@param opts? folio.Config
 function M.setup(opts)
-  -- If the user did not specify a binary path, resolve it from the plugin
-  -- directory so it works out-of-the-box after `make build`.
-  if not opts or not opts.binary then
-    M.config.binary = find_plugin_dir() .. "/build/folio"
-  end
-  M.config = vim.tbl_deep_extend("force", M.config, opts or {})
+  opts = opts or {}
+  local base = {
+    port = 0,
+    debounce_ms = 150,
+    binary = default_binary(),
+    auto_start = false,
+    filetypes = { "markdown" },
+  }
+  M.config = vim.tbl_deep_extend("force", base, opts)
 
   vim.api.nvim_create_user_command("FolioPreview", function()
     require("folio.buffer").open()
@@ -52,13 +57,18 @@ function M.setup(opts)
     require("folio.buffer").close_all()
   end, { desc = "Close all Markdown previews" })
 
+  -- Always clear any previous FolioAuto group so calling setup({ auto_start = false })
+  -- disables an earlier auto_start = true configuration.
+  local group = vim.api.nvim_create_augroup("FolioAuto", { clear = true })
   if M.config.auto_start then
-    local group = vim.api.nvim_create_augroup("FolioAuto", { clear = true })
     vim.api.nvim_create_autocmd({ "BufEnter", "BufWinEnter" }, {
       group = group,
       callback = function()
         if vim.tbl_contains(M.config.filetypes, vim.bo.filetype) then
-          require("folio.buffer").open()
+          local buf = require("folio.buffer")
+          if not buf.is_open() then
+            buf.open({ auto = true })
+          end
         end
       end,
     })

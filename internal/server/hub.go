@@ -18,7 +18,6 @@ package server
 
 import (
 	"encoding/json"
-	"log"
 	"maps"
 	"sync"
 	"time"
@@ -28,34 +27,112 @@ import (
 	"github.com/liubang/folio.nvim/internal/protocol"
 )
 
-// connEntry wraps a WebSocket connection with a per-connection write mutex
-// to satisfy gorilla/websocket's "one concurrent writer" requirement.
+const clientSendBufferSize = 32
+
+// connEntry wraps a WebSocket connection with a dedicated writer goroutine so
+// that (1) gorilla/websocket's "one concurrent writer" rule is enforced without
+// blocking callers, and (2) a single stalled browser tab cannot block
+// RunStdinLoop or broadcasts to other buffers.
 type connEntry struct {
-	conn *websocket.Conn
-	wmu  sync.Mutex
+	conn   *websocket.Conn
+	sendCh chan []byte
+	stopCh chan struct{}
+	done   chan struct{}
+
+	closeOnce   sync.Once
+	closeMu     sync.Mutex
+	closeCode   int
+	closeReason string
 }
 
 func newConnEntry(conn *websocket.Conn) *connEntry {
-	return &connEntry{conn: conn}
+	c := &connEntry{
+		conn:   conn,
+		sendCh: make(chan []byte, clientSendBufferSize),
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
+	}
+	go c.writeLoop()
+	return c
 }
 
-// send writes a text message to the connection, serialized against any
-// concurrent writer via wmu and bounded by wsWriteTimeout.
-func (c *connEntry) send(data []byte) error {
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	c.conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
-	return c.conn.WriteMessage(websocket.TextMessage, data)
+// writeLoop is the sole writer for c.conn. It drains sendCh until stopCh is
+// closed or a write fails, then sends a best-effort close frame and closes the
+// underlying socket.
+func (c *connEntry) writeLoop() {
+	defer func() {
+		c.closeMu.Lock()
+		code := c.closeCode
+		reason := c.closeReason
+		c.closeMu.Unlock()
+
+		if code != 0 {
+			_ = c.conn.SetWriteDeadline(time.Now().Add(shutdownWriteDeadline))
+			_ = c.conn.WriteMessage(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(code, reason),
+			)
+		}
+		_ = c.conn.Close()
+		close(c.done)
+	}()
+
+	for {
+		select {
+		case <-c.stopCh:
+			return
+		case data := <-c.sendCh:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
+			if err := c.conn.WriteMessage(websocket.TextMessage, data); err != nil {
+				return
+			}
+		}
+	}
 }
 
-// close sends a WebSocket close frame (best-effort) and closes the
-// underlying connection, serialized against any in-flight send via wmu.
-func (c *connEntry) close(reason string) {
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	c.conn.SetWriteDeadline(time.Now().Add(shutdownWriteDeadline))
-	c.conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, reason))
-	c.conn.Close()
+// enqueue schedules data to be written to the connection without blocking.
+// Returns false if the connection is already closing or its send buffer is
+// full (in which case the stalled connection is terminated).
+func (c *connEntry) enqueue(data []byte) bool {
+	select {
+	case <-c.stopCh:
+		return false
+	case <-c.done:
+		return false
+	default:
+	}
+
+	select {
+	case <-c.stopCh:
+		return false
+	case <-c.done:
+		return false
+	case c.sendCh <- data:
+		return true
+	default:
+		// Slow/stalled client: drop it rather than stalling other buffers.
+		c.closeAsync(websocket.CloseGoingAway, "client too slow")
+		return false
+	}
+}
+
+// closeAsync signals writeLoop to send a close frame (if code != 0) and close
+// the connection without blocking the caller.
+func (c *connEntry) closeAsync(code int, reason string) {
+	c.closeOnce.Do(func() {
+		c.closeMu.Lock()
+		c.closeCode = code
+		c.closeReason = reason
+		c.closeMu.Unlock()
+		close(c.stopCh)
+	})
+}
+
+// close signals writeLoop to close with the given code/reason and waits for
+// the close frame and socket teardown to complete.
+func (c *connEntry) close(code int, reason string) {
+	c.closeAsync(code, reason)
+	<-c.done
 }
 
 // bufferHub owns all per-buffer server-side state: the set of connected
@@ -78,35 +155,37 @@ func newBufferHub() *bufferHub {
 	}
 }
 
-// register adds entry to bufnr's client set and returns the JSON-encoded
-// cached render for bufnr, if any, so the caller can replay it to the new
-// client. The write itself is left to the caller so that it happens outside
-// the hub's lock.
-func (h *bufferHub) register(bufnr int, entry *connEntry) []byte {
+// register adds entry to bufnr's client set and, if a cached render exists for
+// bufnr, enqueues it immediately while holding the hub lock. Because enqueue is
+// non-blocking, this guarantees the replay is delivered before any subsequent
+// broadcast without stalling other connections.
+func (h *bufferHub) register(bufnr int, entry *connEntry) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
+	if cached, ok := h.lastContent[bufnr]; ok {
+		if data, err := json.Marshal(cached); err == nil {
+			entry.enqueue(data)
+		}
+	}
 
 	if h.clients[bufnr] == nil {
 		h.clients[bufnr] = make(map[*connEntry]struct{})
 	}
 	h.clients[bufnr][entry] = struct{}{}
-
-	cached, ok := h.lastContent[bufnr]
-	if !ok {
-		return nil
-	}
-	data, err := json.Marshal(cached)
-	if err != nil {
-		return nil
-	}
-	return data
 }
 
-// unregister removes entry from bufnr's client set.
+// unregister removes entry from bufnr's client set and prunes the map bucket
+// when no clients remain.
 func (h *bufferHub) unregister(bufnr int, entry *connEntry) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.clients[bufnr], entry)
+	if entries := h.clients[bufnr]; entries != nil {
+		delete(entries, entry)
+		if len(entries) == 0 {
+			delete(h.clients, bufnr)
+		}
+	}
 }
 
 // setWorkDir records the markdown file's directory for bufnr.
@@ -131,11 +210,9 @@ func (h *bufferHub) setLastContent(bufnr int, msg *protocol.OutgoingMessage) {
 	h.lastContent[bufnr] = msg
 }
 
-// broadcast sends data to every connection registered for bufnr, dropping
-// (and unregistering) any connection whose write fails.
+// broadcast enqueues data for every connection registered for bufnr, dropping
+// (and unregistering) any connection that is closed or cannot keep up.
 func (h *bufferHub) broadcast(bufnr int, data []byte) {
-	// Collect the current set of connections under RLock so the slow path
-	// (actual network writes) doesn't hold the hub lock.
 	h.mu.RLock()
 	entries := make([]*connEntry, 0, len(h.clients[bufnr]))
 	for entry := range h.clients[bufnr] {
@@ -145,26 +222,28 @@ func (h *bufferHub) broadcast(bufnr int, data []byte) {
 
 	var failed []*connEntry
 	for _, entry := range entries {
-		if err := entry.send(data); err != nil {
-			log.Printf("folio: write error to client (bufnr=%d): %v", bufnr, err)
-			entry.conn.Close()
+		if !entry.enqueue(data) {
 			failed = append(failed, entry)
 		}
 	}
 
 	if len(failed) > 0 {
 		h.mu.Lock()
-		for _, entry := range failed {
-			delete(h.clients[bufnr], entry)
+		if bucket := h.clients[bufnr]; bucket != nil {
+			for _, entry := range failed {
+				delete(bucket, entry)
+			}
+			if len(bucket) == 0 {
+				delete(h.clients, bufnr)
+			}
 		}
 		h.mu.Unlock()
 	}
 }
 
 // release drops all server-side state for bufnr: it closes every connected
-// client and removes the cached render and working directory. Called when
-// Neovim reports that a buffer has been closed, so long editing sessions
-// don't accumulate stale entries indefinitely.
+// client with protocol.CloseBufferClosed (telling the frontend not to
+// auto-reconnect) and removes the cached render and working directory.
 func (h *bufferHub) release(bufnr int) {
 	h.mu.Lock()
 	entries := h.clients[bufnr]
@@ -174,7 +253,7 @@ func (h *bufferHub) release(bufnr int) {
 	h.mu.Unlock()
 
 	for entry := range entries {
-		entry.close("buffer closed")
+		entry.close(protocol.CloseBufferClosed, "buffer closed")
 	}
 }
 
@@ -188,7 +267,7 @@ func (h *bufferHub) closeAll() {
 
 	for _, entries := range allClients {
 		for entry := range entries {
-			entry.close("server shutting down")
+			entry.close(websocket.CloseGoingAway, "server shutting down")
 		}
 	}
 }

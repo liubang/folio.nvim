@@ -136,7 +136,6 @@
 
 html {
   font-size: var(--font-size);
-  scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -324,7 +323,11 @@ article pre > code[data-lang]::before {
   letter-spacing: 0.05em;
   user-select: none;
   pointer-events: none;
+  transition: opacity 0.15s;
 }
+/* Fade out language badge on hover so the copy button sits cleanly in the
+   top-right corner without overlapping the first line of code. */
+article pre:hover > code[data-lang]::before { opacity: 0; }
 
 /* Copy button */
 .folio-copy-btn {
@@ -357,9 +360,6 @@ article pre:hover .folio-copy-btn { opacity: 1; }
   border-color: var(--color-green);
 }
 .folio-copy-btn svg { width: 16px; height: 16px; }
-
-/* When language badge present, shift copy button left */
-article pre > code[data-lang] ~ .folio-copy-btn { right: auto; left: 0.5em; }
 
 /* ═══════════════════════════════════════════════════════════════
    Blockquotes & admonitions — Minimal: thin left rule, muted text
@@ -703,6 +703,11 @@ article sup:target {
 /* ═══════════════════════════════════════════════════════════════
    KaTeX overrides
    ═══════════════════════════════════════════════════════════════ */
+.folio-math-block {
+  margin-bottom: var(--p-spacing);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
 .katex-display {
   overflow-x: auto;
   overflow-y: hidden;

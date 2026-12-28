@@ -4,45 +4,54 @@ A high-performance, browser-level Markdown live preview plugin for Neovim.
 
 Powered by a **Go sidecar** that parses Markdown and pushes rendered HTML to your
 browser over WebSocket. The Lua plugin stays lean — no regex, no parsing, no
-CPU-heavy work on the Neovim main thread. Styling is closely aligned with
-**GitHub's Markdown rendering** for a familiar, polished look.
+CPU-heavy work on the Neovim main thread. Styling uses a clean
+**Obsidian Minimal-inspired** design system with automatic light and dark modes.
 
 ## Features
 
-- **GitHub-style rendering** — headings, code blocks, tables, blockquotes,
-  task lists, and admonitions all match GitHub's look and feel
-- **Syntax highlighting** — code blocks are highlighted with
+- **Minimal-inspired design system** — clean typography, headings, code blocks,
+  tables, blockquotes, task lists, footnotes, and callouts in light & dark modes
+- **Table of Contents (TOC) sidebar** — auto-generated from document headings
+  with GitHub-style slug anchors, active-section tracking, and smooth navigation
+- **Footnotes** — PHP Markdown Extra footnotes (`[^1]` / `[^1]: ...`) with
+  backlinks and scroll-sync support
+- **Syntax highlighting** — code blocks highlighted with
   [highlight.js](https://highlightjs.org/) (light + dark themes)
-- **Math support** — inline and display math via
-  [KaTeX](https://katex.org/)
+- **Math support** — inline (`$...$`) and display (`$$...$$`) math via
+  [KaTeX](https://katex.org/), with server-side passthrough so Goldmark never
+  mangles underscores or backslashes inside formulas
 - **Diagram support** — [Mermaid](https://mermaid.js.org/) diagrams rendered
-  client-side
+  client-side with automatic dark-mode theme detection
 - **Admonitions** — GitHub-flavored `> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`,
-  `> [!IMPORTANT]`, `> [!CAUTION]` blockquotes with colored icons
+  `> [!IMPORTANT]`, `> [!CAUTION]` callouts with unified stroke icons
 - **Image lightbox** — click images to view full-size in an overlay
 - **Code copy buttons** — hover over any code block to copy its contents
-- **Scroll sync** — cursor movement in Neovim highlights and scrolls the
-  browser preview via `data-source-line` anchor interpolation
+- **Scroll sync** — cursor movement in Neovim highlights and smoothly tracks
+  the browser preview via `data-source-line` anchor interpolation (including
+  individual list items, table rows, math blocks, and Mermaid diagrams)
+- **Dynamic tab titles** — browser tab title reflects the active filename
+  (`README.md — folio`) so multiple preview tabs stay easy to distinguish
 - **Live reload** — buffer changes are pushed instantly (debounced) to the
-  browser; no manual refresh needed
-- **Dark mode** — auto-detects your OS `prefers-color-scheme` setting
-- **Multi-buffer** — each Neovim buffer gets its own browser tab
+  browser while preserving expanded `<details>` states
+- **Multi-buffer** — each Neovim buffer gets its own browser tab, cleaned up
+  automatically on `:FolioClose`, `:bd`, or Neovim exit
 - **Off-main-thread** — Markdown parsing and HTML generation run in a Go
   sidecar process; Neovim stays responsive
-- **Self-contained & offline** — the frontend (HTML, CSS, highlight.js, KaTeX,
-  Mermaid, DOMPurify) is embedded into the Go binary via `go:embed`; no CDN
-  dependency, works fully offline
-- **Safe HTML rendering** — untrusted markdown HTML is sanitized with
-  [DOMPurify](https://github.com/cure53/DOMPurify) before injection, so raw
-  `<script>` / inline event handlers cannot execute
-- **Graceful shutdown** — the Go process exits when Neovim closes stdin; no
-  zombie processes
+- **Self-contained & offline** — the frontend (HTML, CSS, highlight.js, KaTeX +
+  fonts, Mermaid, DOMPurify) is embedded into the Go binary via `go:embed`; no
+  CDN dependency, works fully offline
+- **Hardened local server** — untrusted HTML is sanitized with
+  [DOMPurify](https://github.com/cure53/DOMPurify), WebSocket origins are
+  checked against the exact localhost port, and local asset serving is confined
+  to the Markdown file's directory via `os.OpenRoot`
+- **Graceful shutdown** — the Go process exits cleanly when Neovim closes stdin
+  or detaches the last buffer; no zombie processes
 
 ## Requirements
 
 - Neovim ≥ 0.10
-- Go ≥ 1.22 (only for compiling the backend; pre-built binaries provided in
-  releases)
+- Go ≥ 1.26 (only for compiling the backend; pre-built binaries are attached to
+  GitHub releases)
 - A modern browser (Chrome, Firefox, Safari, Edge)
 
 ## Installation
@@ -65,17 +74,6 @@ CPU-heavy work on the Neovim main thread. Styling is closely aligned with
   keys = {
     { "<Leader>mp", "<Cmd>FolioPreview<CR>", desc = "Markdown Preview" },
   },
-}
-```
-
-### rocks.nvim
-
-```lua
-{
-  "liubang/folio.nvim",
-  config = function()
-    require("folio").setup()
-  end,
 }
 ```
 
@@ -109,7 +107,7 @@ require("folio").setup({
   debounce_ms = 150,
 
   -- Path to the compiled Go binary.
-  -- Defaults to <plugin-dir>/build/folio.
+  -- Defaults to <plugin-dir>/build/folio (or folio.exe on Windows).
   binary = nil,
 
   -- Automatically open the preview when entering a markdown buffer.
@@ -129,17 +127,20 @@ require("folio").setup({
 └──────────────┘                  └──────────────────┘               └───────────────┘
 ```
 
-1. The Lua plugin listens to buffer changes (`nvim_buf_attach`) and cursor
-   movements (`CursorMoved` / `CursorMovedI`).
+1. The Lua plugin listens to buffer changes (`nvim_buf_attach`), buffer
+   deletions (`BufDelete` / `BufWipeout`), and cursor movements
+   (`CursorMoved` / `CursorMovedI`).
 2. Events are serialized as JSON and written to the Go sidecar's stdin.
 3. The Go sidecar parses Markdown with a custom
    [Goldmark](https://github.com/yuin/goldmark) renderer that injects
-   `data-source-line` attributes into every block-level HTML element.
-4. Rendered HTML is broadcast to connected browsers over WebSocket.
-5. The browser's JavaScript sanitizes the HTML with DOMPurify, then highlights
-   the cursor line and scrolls the preview to keep it in sync with Neovim.
-   The frontend itself is served from assets embedded in the binary, so no
-   external files or CDN requests are needed.
+   `data-source-line` attributes into block elements (headings, paragraphs,
+   code blocks, list items, table rows, footnotes, and math blocks) and protects
+   LaTeX math from Markdown inline parsing.
+4. Rendered HTML is broadcast asynchronously to connected browsers over
+   WebSocket.
+5. The browser's JavaScript sanitizes the HTML with DOMPurify, renders Mermaid
+   diagrams, syntax highlights code, renders KaTeX math, builds the TOC, and
+   tracks cursor movement via anchor interpolation.
 
 ## Development
 
@@ -157,8 +158,8 @@ make run
 # Cross-compile for all platforms
 make build-all
 
-# Run tests
-go test ./...
+# Run tests with race detector
+make test-race
 ```
 
 For local development with Neovim, point lazy.nvim at your checkout:

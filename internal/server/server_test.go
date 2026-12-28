@@ -19,6 +19,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -60,11 +61,7 @@ func dialWS(t *testing.T, url string) *websocket.Conn {
 }
 
 // ---------------------------------------------------------------------------
-// P0: broadcast() — race condition: delete under RLock + map mutation
-//     during iteration.
-//
-// This test verifies the fix: after fixing, concurrent broadcasts and
-// connection closures should not panic or race (run with -race).
+// Concurrent broadcast safety under -race.
 // ---------------------------------------------------------------------------
 
 func TestBroadcast_ConcurrentSafety(t *testing.T) {
@@ -86,9 +83,8 @@ func TestBroadcast_ConcurrentSafety(t *testing.T) {
 	for i := 0; i < numClients/2; i++ {
 		conns[i].Close()
 	}
-	time.Sleep(50 * time.Millisecond) // let the read-loop goroutines notice
+	time.Sleep(50 * time.Millisecond)
 
-	// Concurrent broadcasts should NOT panic or race.
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		wg.Add(1)
@@ -105,22 +101,17 @@ func TestBroadcast_ConcurrentSafety(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// P1: WebSocket per-connection write serialization.
-//
-// Test that concurrent writes to the same connection (from broadcast + new
-// client replay) don't panic under -race.
+// Concurrent WebSocket writes (replay + broadcast) under -race.
 // ---------------------------------------------------------------------------
 
 func TestWebSocket_ConcurrentWriteSafety(t *testing.T) {
 	srv := newTestServer(t)
 	bufnr := 2
 
-	// Pre-populate cached content so handleWebSocket replays it.
 	srv.hub.setLastContent(bufnr, &protocol.OutgoingMessage{
 		Type: protocol.TypeRender, Bufnr: bufnr, HTML: "<p>hello</p>",
 	})
 
-	// Dial and immediately broadcast concurrently.
 	var wg sync.WaitGroup
 	for i := 0; i < 10; i++ {
 		wg.Add(2)
@@ -128,7 +119,6 @@ func TestWebSocket_ConcurrentWriteSafety(t *testing.T) {
 			defer wg.Done()
 			c := dialWS(t, wsURL(srv, bufnr))
 			defer c.Close()
-			// Read whatever the server sends.
 			c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
 			c.ReadMessage()
 		}()
@@ -143,34 +133,49 @@ func TestWebSocket_ConcurrentWriteSafety(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// P1: parseBufnr — invalid input silently defaults to 1.
+// WebSocket CheckOrigin blocks Cross-Site WebSocket Hijacking (CSWSH).
 // ---------------------------------------------------------------------------
 
-func TestParseBufnr(t *testing.T) {
+func TestHandleWebSocket_CheckOrigin(t *testing.T) {
+	srv := newTestServer(t)
+	url := wsURL(srv, 1)
+
 	tests := []struct {
-		input    string
-		expected int
-		name     string
+		name      string
+		origin    string
+		wantAllow bool
 	}{
-		{"1", 1, "normal_1"},
-		{"42", 42, "normal_42"},
-		{"abc", 0, "invalid_alpha"},
-		{"", 0, "empty"},
-		{"-1", -1, "negative"},
+		{"no_origin", "", true},
+		{"same_127", fmt.Sprintf("http://127.0.0.1:%d", srv.Port()), true},
+		{"same_localhost", fmt.Sprintf("http://localhost:%d", srv.Port()), true},
+		{"evil_external", "https://evil.example.com", false},
+		{"wrong_local_port", "http://127.0.0.1:9999", false},
+		{"file_scheme", "file://", false},
 	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseBufnr(tt.input)
-			if tt.input == "abc" || tt.input == "" {
-				if err == nil {
-					t.Errorf("parseBufnr(%q) should return an error", tt.input)
-				}
-			} else {
+			hdr := http.Header{}
+			if tt.origin != "" {
+				hdr.Set("Origin", tt.origin)
+			}
+			conn, resp, err := websocket.DefaultDialer.Dial(url, hdr)
+			if tt.wantAllow {
 				if err != nil {
-					t.Errorf("parseBufnr(%q) unexpected error: %v", tt.input, err)
+					t.Fatalf("expected origin %q to be allowed, got err: %v", tt.origin, err)
 				}
-				if got != tt.expected {
-					t.Errorf("parseBufnr(%q) = %d, want %d", tt.input, got, tt.expected)
+				conn.Close()
+			} else {
+				if err == nil {
+					conn.Close()
+					t.Fatalf("expected origin %q to be rejected", tt.origin)
+				}
+				if resp == nil || resp.StatusCode != http.StatusForbidden {
+					status := 0
+					if resp != nil {
+						status = resp.StatusCode
+					}
+					t.Errorf("expected 403 Forbidden for origin %q, got %d", tt.origin, status)
 				}
 			}
 		})
@@ -178,18 +183,50 @@ func TestParseBufnr(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// P1: Path traversal via symlinks.
-//
-// handleFile must resolve symlinks before doing the prefix check.
+// parseBufnr rejects empty, non-numeric, zero, and negative buffer numbers.
+// ---------------------------------------------------------------------------
+
+func TestParseBufnr(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected int
+		wantErr  bool
+	}{
+		{"normal_1", "1", 1, false},
+		{"normal_42", "42", 42, false},
+		{"invalid_alpha", "abc", 0, true},
+		{"invalid_trailing", "12abc", 0, true},
+		{"empty", "", 0, true},
+		{"zero", "0", 0, true},
+		{"negative", "-1", 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseBufnr(tt.input)
+			if tt.wantErr {
+				if err == nil {
+					t.Errorf("parseBufnr(%q) should return an error", tt.input)
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("parseBufnr(%q) unexpected error: %v", tt.input, err)
+			}
+			if got != tt.expected {
+				t.Errorf("parseBufnr(%q) = %d, want %d", tt.input, got, tt.expected)
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Path traversal via symlinks is blocked by os.OpenRoot.
 // ---------------------------------------------------------------------------
 
 func TestHandleFile_SymlinkTraversal(t *testing.T) {
 	srv := newTestServer(t)
 
-	// Create a temp directory structure:
-	//   workdir/
-	//   workdir/link → /etc  (or some external dir)
-	//   external/secret.txt
 	tmpDir := t.TempDir()
 	workDir := filepath.Join(tmpDir, "workdir")
 	os.MkdirAll(workDir, 0755)
@@ -198,7 +235,6 @@ func TestHandleFile_SymlinkTraversal(t *testing.T) {
 	os.MkdirAll(externalDir, 0755)
 	os.WriteFile(filepath.Join(externalDir, "secret.txt"), []byte("secret-data"), 0644)
 
-	// Create a symlink: workdir/link → external
 	linkPath := filepath.Join(workDir, "link")
 	if err := os.Symlink(externalDir, linkPath); err != nil {
 		t.Skipf("Cannot create symlink (permissions?): %v", err)
@@ -207,7 +243,6 @@ func TestHandleFile_SymlinkTraversal(t *testing.T) {
 	bufnr := 10
 	srv.hub.setWorkDir(bufnr, workDir)
 
-	// Try to access workdir/link/secret.txt — should be blocked.
 	url := fmt.Sprintf("http://127.0.0.1:%d/files/%d/link/secret.txt", srv.Port(), bufnr)
 	resp, err := http.Get(url)
 	if err != nil {
@@ -221,7 +256,7 @@ func TestHandleFile_SymlinkTraversal(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// P1: Path traversal via ".." sequences.
+// Path traversal via ".." sequences is blocked.
 // ---------------------------------------------------------------------------
 
 func TestHandleFile_DotDotTraversal(t *testing.T) {
@@ -230,7 +265,6 @@ func TestHandleFile_DotDotTraversal(t *testing.T) {
 	tmpDir := t.TempDir()
 	workDir := filepath.Join(tmpDir, "project")
 	os.MkdirAll(workDir, 0755)
-	// Create a file outside workDir.
 	os.WriteFile(filepath.Join(tmpDir, "passwd"), []byte("root:x:0:0"), 0644)
 
 	bufnr := 11
@@ -243,52 +277,106 @@ func TestHandleFile_DotDotTraversal(t *testing.T) {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusOK {
-		t.Errorf("expected non-200 for .. traversal, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("expected 403 Forbidden for .. traversal, got %d", resp.StatusCode)
 	}
 }
 
 // ---------------------------------------------------------------------------
-// handlePreview — serves index.html via filepath.Join (not string concat).
+// Directory requests (root, ".", subdirectory) must be refused while valid
+// files inside workDir are served with X-Content-Type-Options: nosniff.
 // ---------------------------------------------------------------------------
 
-func TestHandlePreview_ServesIndexHTML(t *testing.T) {
+func TestHandleFile_RefusesDirectoryListingAndServesValidFile(t *testing.T) {
 	srv := newTestServer(t)
-	url := fmt.Sprintf("http://127.0.0.1:%d/preview/", srv.Port())
-	resp, err := http.Get(url)
+
+	workDir := t.TempDir()
+	subDir := filepath.Join(workDir, "assets")
+	os.MkdirAll(subDir, 0755)
+	os.WriteFile(filepath.Join(subDir, "note.txt"), []byte("hello-asset"), 0644)
+
+	bufnr := 12
+	srv.hub.setWorkDir(bufnr, workDir)
+
+	for _, rel := range []string{"", ".", "assets", "assets/"} {
+		req := httptest.NewRequest("GET", fmt.Sprintf("/files/%d/%s", bufnr, rel), nil)
+		w := httptest.NewRecorder()
+		srv.handleFile(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("GET /files/%d/%s: expected 403 Forbidden, got %d", bufnr, rel, w.Code)
+		}
+	}
+
+	req := httptest.NewRequest("GET", fmt.Sprintf("/files/%d/assets/note.txt", bufnr), nil)
+	w := httptest.NewRecorder()
+	srv.handleFile(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for valid file, got %d", w.Code)
+	}
+	if w.Body.String() != "hello-asset" {
+		t.Errorf("unexpected file body: %q", w.Body.String())
+	}
+	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("expected X-Content-Type-Options=nosniff, got %q", got)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// handlePreview serves embedded frontend/index.html with 200 OK.
+// ---------------------------------------------------------------------------
+
+func TestHandlePreview_ServesEmbeddedIndexHTML(t *testing.T) {
+	srv := newTestServer(t)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/preview/?bufnr=1", nil)
+	srv.handlePreview(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Errorf("expected text/html Content-Type, got %q", ct)
+	}
+	if !strings.Contains(w.Body.String(), `id="content"`) {
+		t.Errorf("expected embedded index.html content")
+	}
+
+	// Also test over real HTTP listener.
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/preview/?bufnr=1", srv.Port()))
 	if err != nil {
 		t.Fatalf("GET /preview/ failed: %v", err)
 	}
 	defer resp.Body.Close()
-	// Even if index.html doesn't exist in test env, we just verify no panic.
-	// Status 200 or 404 are both acceptable.
-	if resp.StatusCode != 200 && resp.StatusCode != 404 {
-		t.Errorf("unexpected status: %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected HTTP 200, got %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), `id="content"`) {
+		t.Errorf("expected embedded index.html from HTTP server")
 	}
 }
 
 // ---------------------------------------------------------------------------
-// handleContentChanged — end-to-end test via stdin-like JSON.
+// handleContentChanged broadcasts rendered HTML and forwards Filename.
 // ---------------------------------------------------------------------------
 
 func TestHandleContentChanged_BroadcastsHTML(t *testing.T) {
 	srv := newTestServer(t)
 	bufnr := 1
 
-	// Connect a WebSocket client.
 	conn := dialWS(t, wsURL(srv, bufnr))
 	defer conn.Close()
 	time.Sleep(50 * time.Millisecond)
 
-	// Simulate a content_changed event.
 	srv.handleContentChanged(&protocol.IncomingMessage{
 		Event:      protocol.EventContentChanged,
 		Bufnr:      bufnr,
 		Content:    "# Hello\n\nWorld",
 		CursorLine: 1,
+		Filename:   "README.md",
 	})
 
-	// Read the broadcast message.
 	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	_, data, err := conn.ReadMessage()
 	if err != nil {
@@ -305,50 +393,13 @@ func TestHandleContentChanged_BroadcastsHTML(t *testing.T) {
 	if !strings.Contains(msg.HTML, "Hello") {
 		t.Errorf("expected HTML to contain 'Hello', got: %s", msg.HTML)
 	}
-}
-
-// ---------------------------------------------------------------------------
-// handleContentChanged must forward the Filename from the incoming Neovim
-// message to the OutgoingMessage broadcast to browsers, so the frontend can
-// set document.title (e.g. "README.md — folio") and distinguish multiple
-// preview tabs open for different buffers.
-// ---------------------------------------------------------------------------
-
-func TestHandleContentChanged_ForwardsFilename(t *testing.T) {
-	srv := newTestServer(t)
-	bufnr := 7
-
-	conn := dialWS(t, wsURL(srv, bufnr))
-	defer conn.Close()
-	time.Sleep(50 * time.Millisecond)
-
-	srv.handleContentChanged(&protocol.IncomingMessage{
-		Event:      protocol.EventContentChanged,
-		Bufnr:      bufnr,
-		Content:    "# Hello",
-		CursorLine: 1,
-		Filename:   "README.md",
-	})
-
-	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	_, data, err := conn.ReadMessage()
-	if err != nil {
-		t.Fatalf("ReadMessage failed: %v", err)
-	}
-
-	var msg protocol.OutgoingMessage
-	if err := json.Unmarshal(data, &msg); err != nil {
-		t.Fatalf("Unmarshal failed: %v", err)
-	}
 	if msg.Filename != "README.md" {
 		t.Errorf("expected filename=%q, got %q", "README.md", msg.Filename)
 	}
 }
 
 // ---------------------------------------------------------------------------
-// The cached lastContent replayed to late-connecting clients must also carry
-// the Filename, so a browser tab refresh (which re-dials the WebSocket)
-// still shows the correct title before the next content_changed event.
+// Cached lastContent replayed to late-connecting clients preserves Filename.
 // ---------------------------------------------------------------------------
 
 func TestHandleContentChanged_FilenameSurvivesReplay(t *testing.T) {
@@ -362,8 +413,6 @@ func TestHandleContentChanged_FilenameSurvivesReplay(t *testing.T) {
 		Filename: "notes.md",
 	})
 
-	// Connect *after* the content has been broadcast — this client only
-	// receives the replayed cached message on connect.
 	conn := dialWS(t, wsURL(srv, bufnr))
 	defer conn.Close()
 
@@ -383,14 +432,14 @@ func TestHandleContentChanged_FilenameSurvivesReplay(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// handleBufferClosed releases all server-side state for a buffer.
+// handleBufferClosed releases all server-side state and closes clients with
+// protocol.CloseBufferClosed (4000) so the frontend stops reconnecting.
 // ---------------------------------------------------------------------------
 
-func TestHandleBufferClosed_ReleasesState(t *testing.T) {
+func TestHandleBufferClosed_ReleasesStateAndSendsCloseCode4000(t *testing.T) {
 	srv := newTestServer(t)
 	bufnr := 42
 
-	// Seed cached content, a work dir, and a connected client.
 	srv.hub.setLastContent(bufnr, &protocol.OutgoingMessage{
 		Type: protocol.TypeRender, Bufnr: bufnr, HTML: "<p>x</p>",
 	})
@@ -398,12 +447,29 @@ func TestHandleBufferClosed_ReleasesState(t *testing.T) {
 
 	conn := dialWS(t, wsURL(srv, bufnr))
 	defer conn.Close()
-	time.Sleep(50 * time.Millisecond)
+	// Drain the replayed initial message so the next read observes the close frame.
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := conn.ReadMessage(); err != nil {
+		t.Fatalf("failed reading replay: %v", err)
+	}
 
 	srv.handleBufferClosed(&protocol.IncomingMessage{
 		Event: protocol.EventBufferClosed,
 		Bufnr: bufnr,
 	})
+
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, _, err := conn.ReadMessage()
+	if err == nil {
+		t.Fatalf("expected WebSocket close error after buffer_closed")
+	}
+	closeErr, ok := err.(*websocket.CloseError)
+	if !ok {
+		t.Fatalf("expected *websocket.CloseError, got %T: %v", err, err)
+	}
+	if closeErr.Code != protocol.CloseBufferClosed {
+		t.Errorf("expected close code %d, got %d", protocol.CloseBufferClosed, closeErr.Code)
+	}
 
 	srv.hub.mu.RLock()
 	_, hasClients := srv.hub.clients[bufnr]
@@ -423,17 +489,24 @@ func TestHandleBufferClosed_ReleasesState(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// handlePreview uses filepath.Join (not string concat).
+// unregister prunes empty bufnr buckets from hub.clients.
 // ---------------------------------------------------------------------------
 
-func TestHandlePreview_UsesFilepathJoin(t *testing.T) {
-	srv := newTestServer(t)
-	// This test verifies handlePreview doesn't panic.
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest("GET", "/preview/", nil)
-	srv.handlePreview(w, r)
-	// Accept 200 or 404 (index.html may not be in test env).
-	if w.Code != 200 && w.Code != 404 {
-		t.Errorf("unexpected status: %d", w.Code)
+func TestHub_UnregisterPrunesEmptyBucket(t *testing.T) {
+	hub := newBufferHub()
+	entry := &connEntry{
+		sendCh: make(chan []byte, 1),
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
+	}
+	hub.register(99, entry)
+	hub.unregister(99, entry)
+
+	hub.mu.RLock()
+	_, exists := hub.clients[99]
+	hub.mu.RUnlock()
+
+	if exists {
+		t.Errorf("expected empty bucket for bufnr=99 to be pruned after unregister")
 	}
 }

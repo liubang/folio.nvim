@@ -72,7 +72,7 @@ func (idx *lineIndex) lineAt(offset int) int {
 func NewRenderer() *Renderer {
 	return &Renderer{
 		md: goldmark.New(
-			goldmark.WithExtensions(extension.GFM, extension.Footnote),
+			goldmark.WithExtensions(extension.GFM, extension.Footnote, &mathExtension{}),
 			goldmark.WithRendererOptions(
 				ghtml.WithUnsafe(),
 				renderer.WithNodeRenderers(
@@ -126,6 +126,30 @@ func slugify(text string) string {
 	return s
 }
 
+// extractPlainText collects visible plain text from a node's descendants
+// without calling goldmark's deprecated ast.Node.Text method.
+func extractPlainText(node ast.Node, source []byte) string {
+	var sb strings.Builder
+	_ = ast.Walk(node, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch v := n.(type) {
+		case *ast.Text:
+			sb.Write(v.Segment.Value(source))
+			if v.SoftLineBreak() {
+				sb.WriteByte(' ')
+			}
+		case *ast.String:
+			sb.Write(v.Value)
+		case *MathInline:
+			sb.Write(v.Raw)
+		}
+		return ast.WalkContinue, nil
+	})
+	return sb.String()
+}
+
 // SourceLineRenderer wraps the default HTML renderer to add data-source-line
 // attributes to block-level nodes.
 //
@@ -177,9 +201,12 @@ func (r *SourceLineRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegister
 	reg.Register(ast.KindCodeBlock, r.renderCodeBlock)
 	reg.Register(ast.KindFencedCodeBlock, r.renderFencedCodeBlock)
 	reg.Register(ast.KindList, r.renderList)
+	reg.Register(ast.KindListItem, r.renderListItem)
 	reg.Register(ast.KindBlockquote, r.renderBlockquote)
 	reg.Register(ast.KindThematicBreak, r.renderThematicBreak)
 	reg.Register(extAST.KindTable, r.renderTable)
+	reg.Register(extAST.KindTableHeader, r.renderTableHeader)
+	reg.Register(extAST.KindTableRow, r.renderTableRow)
 	reg.Register(extAST.KindFootnote, r.renderFootnote)
 	reg.Register(extAST.KindFootnoteList, r.renderFootnoteList)
 }
@@ -198,10 +225,10 @@ func (r *SourceLineRenderer) sourceLineAttr(node ast.Node) string {
 }
 
 // nodeStartLine returns the 1-based source line of a block node. Container
-// nodes such as GFM tables carry no line segments of their own (the segments
-// live on their children), so we fall back to the first descendant that has a
-// line segment. This keeps scroll-sync working when the cursor is inside a
-// table or any other container that does not own its lines.
+// nodes such as GFM tables and list items carry no line segments of their own
+// (the segments live on their children), so we fall back to the first
+// descendant that has a line segment. This keeps scroll-sync working when the
+// cursor is inside a table, list item, or any other container.
 //
 // Only block nodes are descended into: calling Lines() on an inline node
 // panics inside goldmark ("can not call with inline nodes"), so we stop at
@@ -209,6 +236,9 @@ func (r *SourceLineRenderer) sourceLineAttr(node ast.Node) string {
 func (r *SourceLineRenderer) nodeStartLine(node ast.Node, idx *lineIndex) int {
 	if node.Type() == ast.TypeInline {
 		return 0
+	}
+	if mb, ok := node.(*MathBlock); ok {
+		return idx.lineAt(mb.StartOffset)
 	}
 	if lines := node.Lines(); lines != nil && lines.Len() > 0 {
 		return idx.lineAt(lines.At(0).Start)
@@ -230,17 +260,17 @@ func (r *SourceLineRenderer) renderDocument(w util.BufWriter, source []byte, nod
 		// Fresh slug tracker per document so heading anchor IDs (and their
 		// de-duplication counters) don't leak across renders.
 		node.SetAttributeString(slugTrackerKey, &slugTracker{seen: map[string]int{}})
-		w.WriteString("<article class=\"folio-document\">\n")
-		return ast.WalkContinue, nil
 	}
-	w.WriteString("</article>\n")
+	// Do not emit an outer <article> wrapper here: frontend/index.html already
+	// provides `<article class="folio-document" id="content">`, so emitting one
+	// here would produce redundant nested <article> elements.
 	return ast.WalkContinue, nil
 }
 
 func (r *SourceLineRenderer) renderHeading(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	n := node.(*ast.Heading)
 	if entering {
-		id := r.getSlugTracker(node).next(string(n.Text(source)))
+		id := r.getSlugTracker(node).next(extractPlainText(n, source))
 		fmt.Fprintf(w, "<h%d id=\"%s\"%s>", n.Level, html.EscapeString(id), r.sourceLineAttr(node))
 	} else {
 		fmt.Fprintf(w, "</h%d>\n", n.Level)
@@ -297,9 +327,30 @@ func (r *SourceLineRenderer) renderList(w util.BufWriter, source []byte, node as
 		tag = "ol"
 	}
 	if entering {
-		fmt.Fprintf(w, "<%s%s>\n", tag, r.sourceLineAttr(node))
+		if n.IsOrdered() && n.Start != 1 {
+			fmt.Fprintf(w, "<%s start=\"%d\"%s>\n", tag, n.Start, r.sourceLineAttr(node))
+		} else {
+			fmt.Fprintf(w, "<%s%s>\n", tag, r.sourceLineAttr(node))
+		}
 	} else {
 		fmt.Fprintf(w, "</%s>\n", tag)
+	}
+	return ast.WalkContinue, nil
+}
+
+// renderListItem injects data-source-line on every <li> so scroll-sync tracks
+// individual items in tight lists (whose children are TextBlocks, not <p>).
+func (r *SourceLineRenderer) renderListItem(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		fmt.Fprintf(w, "<li%s>", r.sourceLineAttr(node))
+		fc := node.FirstChild()
+		if fc != nil {
+			if _, ok := fc.(*ast.TextBlock); !ok {
+				_ = w.WriteByte('\n')
+			}
+		}
+	} else {
+		_, _ = w.WriteString("</li>\n")
 	}
 	return ast.WalkContinue, nil
 }
@@ -317,11 +368,36 @@ func (r *SourceLineRenderer) renderThematicBreak(w util.BufWriter, source []byte
 }
 
 // renderTable wraps the GFM table node with a data-source-line attribute so
-// cursor scroll-sync keeps working when the cursor is inside a table. The
-// inner thead/tbody/tr/td nodes are still rendered by goldmark's default
-// HTML renderer (we only override the Table kind itself).
+// cursor scroll-sync keeps working when the cursor is inside a table.
 func (r *SourceLineRenderer) renderTable(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	return r.renderSimpleBlock(w, "table", node, entering)
+}
+
+// renderTableHeader emits <thead><tr data-source-line="N">...</tr></thead>.
+func (r *SourceLineRenderer) renderTableHeader(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		fmt.Fprintf(w, "<thead>\n<tr%s>\n", r.sourceLineAttr(node))
+	} else {
+		_, _ = w.WriteString("</tr>\n</thead>\n")
+	}
+	return ast.WalkContinue, nil
+}
+
+// renderTableRow emits <tbody> around body rows and injects data-source-line
+// onto each <tr> so scroll-sync tracks row-by-row inside large tables.
+func (r *SourceLineRenderer) renderTableRow(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		if prev := node.PreviousSibling(); prev == nil || prev.Kind() == extAST.KindTableHeader {
+			_, _ = w.WriteString("<tbody>\n")
+		}
+		fmt.Fprintf(w, "<tr%s>\n", r.sourceLineAttr(node))
+	} else {
+		_, _ = w.WriteString("</tr>\n")
+		if node.NextSibling() == nil {
+			_, _ = w.WriteString("</tbody>\n")
+		}
+	}
+	return ast.WalkContinue, nil
 }
 
 // renderSimpleBlock writes `<tag data-source-line="N">` on entry and

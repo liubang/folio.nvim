@@ -2,16 +2,7 @@
 
 local M = {}
 
--- Cache JSON encoder at module load time.
-local encode
-do
-  local ok, cjson = pcall(require, "cjson")
-  if ok then
-    encode = cjson.encode
-  else
-    encode = vim.json.encode
-  end
-end
+local encode = vim.json.encode
 
 ---@class folio.BufferState
 ---@field bufnr            integer
@@ -23,14 +14,36 @@ end
 ---@type table<integer, folio.BufferState>
 local buffers = {}
 
---- open starts the Go sidecar (if needed) and attaches to the current buffer.
-function M.open()
+local exit_hook_registered = false
+
+local function ensure_exit_hook()
+  if exit_hook_registered then
+    return
+  end
+  exit_hook_registered = true
+  require("folio.server").on_exit(function()
+    M._reset_all()
+  end)
+end
+
+--- open starts the Go sidecar (if needed), attaches to the current buffer, and
+--- opens the preview URL in the browser.
+---@param opts? { auto?: boolean }
+function M.open(opts)
   local bufnr = vim.api.nvim_get_current_buf()
   local config = require("folio").config
   if not vim.tbl_contains(config.filetypes, vim.bo[bufnr].filetype) then
-    vim.notify("[folio] not a markdown buffer", vim.log.levels.WARN)
+    if not (opts and opts.auto) then
+      vim.notify("[folio] not a markdown buffer", vim.log.levels.WARN)
+    end
     return
   end
+
+  if opts and opts.auto and M.is_open(bufnr) then
+    return
+  end
+
+  ensure_exit_hook()
 
   local server = require("folio.server")
   server.start(function(port, err)
@@ -44,16 +57,33 @@ function M.open()
       return
     end
 
+    if not vim.api.nvim_buf_is_valid(bufnr) then
+      return
+    end
+
+    -- If auto-triggered concurrently and another call already attached, avoid
+    -- opening a duplicate browser tab.
+    if opts and opts.auto and M.is_open(bufnr) then
+      return
+    end
+
+    -- Attach (and push initial render to the sidecar) before launching the
+    -- browser so cached content is ready as soon as the WebSocket connects.
+    local already_attached = M.is_open(bufnr)
+    M._attach(bufnr)
+    if already_attached then
+      M._send_content(bufnr)
+    end
+
     local url = "http://127.0.0.1:" .. port .. "/preview/?bufnr=" .. bufnr
     M._open_browser(url)
-    M._attach(bufnr)
   end)
 end
 
 --- close detaches from the current buffer and stops the sidecar if no buffers remain.
 function M.close()
   local bufnr = vim.api.nvim_get_current_buf()
-  M._detach(bufnr)
+  M._detach(bufnr, true)
 
   if vim.tbl_count(buffers) == 0 then
     require("folio.server").stop()
@@ -62,20 +92,37 @@ end
 
 --- close_all detaches all active buffers and stops the sidecar.
 function M.close_all()
+  local active = {}
   for bufnr, _ in pairs(buffers) do
-    M._detach(bufnr)
+    table.insert(active, bufnr)
+  end
+  for _, bufnr in ipairs(active) do
+    M._detach(bufnr, true)
   end
   require("folio.server").stop()
 end
 
---- is_open returns true if the current buffer has an active preview.
+--- _reset_all cleans up all local buffer state without notifying the sidecar
+--- (called when the sidecar process has already exited unexpectedly).
+function M._reset_all()
+  local active = {}
+  for bufnr, _ in pairs(buffers) do
+    table.insert(active, bufnr)
+  end
+  for _, bufnr in ipairs(active) do
+    M._detach(bufnr, false)
+  end
+end
+
+--- is_open returns true if bufnr (default: current buffer) has an active preview.
+---@param bufnr? integer
 ---@return boolean
-function M.is_open()
-  local bufnr = vim.api.nvim_get_current_buf()
+function M.is_open(bufnr)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
   return buffers[bufnr] ~= nil and buffers[bufnr].attached
 end
 
---- _attach registers buffer change and cursor-move callbacks for the given bufnr.
+--- _attach registers buffer change, cursor-move, and lifecycle cleanup callbacks.
 ---@param bufnr integer
 function M._attach(bufnr)
   if buffers[bufnr] and buffers[bufnr].attached then
@@ -97,11 +144,16 @@ function M._attach(bufnr)
         M._send_content(bufnr)
       end, config.debounce_ms)
     end,
+    on_detach = function()
+      vim.schedule(function()
+        M._on_buf_closed(bufnr)
+      end)
+    end,
   })
 
-  -- Cursor-move autocmd (one per buffer). Store ID for cleanup in _detach.
+  -- Cursor-move and buffer-lifecycle autocmds (one group per buffer).
   local group = vim.api.nvim_create_augroup("FolioBuf" .. bufnr, { clear = true })
-  local id = vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+  local cursor_id = vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
     group = group,
     buffer = bufnr,
     callback = function()
@@ -110,19 +162,44 @@ function M._attach(bufnr)
       end, 50)
     end,
   })
-  table.insert(state.autocmd_ids, id)
+  local close_id = vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
+    group = group,
+    buffer = bufnr,
+    callback = function()
+      M._on_buf_closed(bufnr)
+    end,
+  })
+  table.insert(state.autocmd_ids, cursor_id)
+  table.insert(state.autocmd_ids, close_id)
 
   -- Send initial content immediately.
   M._send_content(bufnr)
 end
 
+--- _on_buf_closed cleans up state when a tracked buffer is deleted/wiped, and
+--- stops the sidecar if no tracked buffers remain.
+---@param bufnr integer
+function M._on_buf_closed(bufnr)
+  if not buffers[bufnr] then
+    return
+  end
+  M._detach(bufnr, true)
+  if vim.tbl_count(buffers) == 0 then
+    require("folio.server").stop()
+  end
+end
+
 --- _detach removes buffer listeners and cleans up resources.
 ---@param bufnr integer
-function M._detach(bufnr)
+---@param notify_server? boolean  whether to send buffer_closed to the sidecar (default: true)
+function M._detach(bufnr, notify_server)
   local state = buffers[bufnr]
   if not state then
     return
   end
+
+  -- Clear entry first so concurrent callbacks see detached state immediately.
+  buffers[bufnr] = nil
 
   -- Cancel any pending debounce timers.
   M._close_timer(state, "content_timer")
@@ -131,10 +208,9 @@ function M._detach(bufnr)
   -- Remove the augroup (also removes all autocmds in it).
   pcall(vim.api.nvim_del_augroup_by_name, "FolioBuf" .. bufnr)
 
-  -- Notify the sidecar to release cached state for this buffer.
-  M._send_buffer_closed(bufnr)
-
-  buffers[bufnr] = nil
+  if notify_server ~= false then
+    M._send_buffer_closed(bufnr)
+  end
 end
 
 --- _close_timer stops and closes the uv timer stored under state[field], if any.
@@ -154,9 +230,6 @@ end
 
 --- _debounce (re)starts a timer stored under buffers[bufnr][timer_field],
 --- invoking callback (wrapped in vim.schedule) after delay_ms of inactivity.
---- Used for both content-change and cursor-move debouncing; the two are kept
---- as independent timers (different fields) so a burst of cursor movement
---- doesn't delay a pending content sync, and vice versa.
 ---@param bufnr       integer
 ---@param timer_field string  field name in the buffer state table
 ---@param callback    fun()
@@ -177,11 +250,26 @@ function M._debounce(bufnr, timer_field, callback, delay_ms)
   end)
 end
 
+--- _get_cursor_line returns the 1-based cursor line for bufnr, preferring the
+--- currently focused window when the same buffer is shown in multiple splits.
+---@param bufnr integer
+---@return integer|nil
+function M._get_cursor_line(bufnr)
+  if vim.api.nvim_get_current_buf() == bufnr then
+    return vim.api.nvim_win_get_cursor(vim.api.nvim_get_current_win())[1]
+  end
+  local winid = vim.fn.bufwinid(bufnr)
+  if winid and winid ~= -1 then
+    return vim.api.nvim_win_get_cursor(winid)[1]
+  end
+  return nil
+end
+
 --- _send_content reads the full buffer content and sends it to the Go sidecar.
 ---@param bufnr integer
 function M._send_content(bufnr)
   if not vim.api.nvim_buf_is_valid(bufnr) then
-    M._detach(bufnr)
+    M._on_buf_closed(bufnr)
     return
   end
 
@@ -198,12 +286,7 @@ function M._send_content(bufnr)
     filename = vim.fn.fnamemodify(filepath, ":t")
   end
 
-  -- Get cursor position from the window actually showing this buffer.
-  local cursor_line = 1
-  local winid = vim.fn.bufwinid(bufnr)
-  if winid and winid ~= -1 then
-    cursor_line = vim.api.nvim_win_get_cursor(winid)[1]
-  end
+  local cursor_line = M._get_cursor_line(bufnr) or 1
 
   local ok, msg = pcall(encode, {
     event = "content_changed",
@@ -224,15 +307,14 @@ end
 --- _send_cursor sends cursor position to the Go sidecar.
 ---@param bufnr integer
 function M._send_cursor(bufnr)
-  local winid = vim.fn.bufwinid(bufnr)
-  if not winid or winid == -1 then
+  local cursor_line = M._get_cursor_line(bufnr)
+  if not cursor_line then
     return
   end
-  local cursor = vim.api.nvim_win_get_cursor(winid)
   local ok, msg = pcall(encode, {
     event = "cursor_moved",
     bufnr = bufnr,
-    cursor_line = cursor[1],
+    cursor_line = cursor_line,
   })
   if not ok then
     vim.notify("[folio] JSON encode error: " .. tostring(msg), vim.log.levels.ERROR)
@@ -272,10 +354,14 @@ end
 --- _open_browser opens the given URL in the system browser.
 ---@param url string
 function M._open_browser(url)
+  if vim.ui and vim.ui.open then
+    vim.ui.open(url)
+    return
+  end
   if vim.fn.has("mac") == 1 then
     vim.fn.jobstart({ "open", url }, { detach = true })
   elseif vim.fn.has("win32") == 1 then
-    vim.fn.jobstart({ "cmd", "/c", "start", url }, { detach = true })
+    vim.fn.jobstart({ "cmd", "/c", "start", "", url }, { detach = true })
   else
     vim.fn.jobstart({ "xdg-open", url }, { detach = true })
   end

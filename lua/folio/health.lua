@@ -9,7 +9,7 @@ function M.check()
   if vim.fn.executable(binary) == 1 then
     vim.health.ok("folio backend found: " .. binary)
   else
-    vim.health.warn("folio backend not in $PATH: " .. binary .. " (run make build)")
+    vim.health.warn("folio backend not found or not executable: " .. binary .. " (run `make build`)")
   end
 
   if vim.fn.has("nvim-0.10") == 1 then

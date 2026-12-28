@@ -1,4 +1,4 @@
-.PHONY: build build-all clean run fmt lint test test-race bench
+.PHONY: build build-all clean run fmt fmt-lua lint test test-race bench
 
 BINARY := folio
 BUILD_DIR := build

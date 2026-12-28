@@ -3,49 +3,85 @@
 local M = {}
 
 ---@class folio.ServerHandle
----@field job_id   integer  vim.fn.jobstart job id
----@field port     integer  TCP port the Go backend is listening on
+---@field job_id    integer|nil
+---@field port      integer
+---@field ready     boolean
+---@field stopping  boolean
+---@field pending   (fun(port: integer|nil, err: string|nil))[]
 
 ---@type folio.ServerHandle | nil
 local active_server = nil
 
+---@type (fun())[]
+local exit_listeners = {}
+
+--- on_exit registers a listener invoked whenever the sidecar process exits
+--- (including unexpected crashes), allowing callers like buffer.lua to reset
+--- attached state cleanly.
+---@param cb fun()
+function M.on_exit(cb)
+  table.insert(exit_listeners, cb)
+end
+
+---@param handle folio.ServerHandle
+---@param port integer|nil
+---@param err string|nil
+local function flush_pending(handle, port, err)
+  local callbacks = handle.pending
+  handle.pending = {}
+  for _, cb in ipairs(callbacks) do
+    cb(port, err)
+  end
+end
+
 --- start(callback) launches the Go sidecar binary as a job and reads its
---- announced port from stdout. The callback is invoked with (port, error).
+--- announced port from stdout. Concurrent callers during startup are queued
+--- and notified together once the port is announced (or on failure).
 ---@param callback fun(port: integer|nil, err: string|nil)
 function M.start(callback)
-  if active_server and active_server.job_id then
-    callback(active_server.port, nil)
+  if active_server then
+    if active_server.ready and active_server.port > 0 then
+      callback(active_server.port, nil)
+      return
+    end
+    -- Sidecar is currently starting: queue this caller instead of passing port=0.
+    table.insert(active_server.pending, callback)
     return
   end
 
   local config = require("folio").config
-  local cmd = { config.binary }
-  vim.list_extend(cmd, { "-port", tostring(config.port) })
+  local cmd = { config.binary, "-port", tostring(config.port) }
 
-  local port_found = false
   -- Accumulate stdout data to handle partial chunks.
   local stdout_buf = ""
 
-  -- Pre-allocate the server handle so that on_stdout can safely access it.
-  -- (Neovim's event loop guarantees on_stdout fires after this Lua call stack
-  -- unwinds, but placing the assignment before jobstart makes the intent clear.)
-  local handle = { job_id = nil, port = 0 }
+  ---@type folio.ServerHandle
+  local handle = {
+    job_id = nil,
+    port = 0,
+    ready = false,
+    stopping = false,
+    pending = { callback },
+  }
   active_server = handle
 
   local job_id = vim.fn.jobstart(cmd, {
     on_stdout = function(_, data)
-      if port_found then
+      if handle.ready or handle.stopping then
         return
       end
       stdout_buf = stdout_buf .. table.concat(data, "\n")
       local port_str = stdout_buf:match("PORT:(%d+)")
       if port_str then
-        port_found = true
         handle.port = tonumber(port_str)
-        callback(handle.port, nil)
+        handle.ready = true
+        flush_pending(handle, handle.port, nil)
       end
     end,
     on_stderr = function(_, data)
+      if handle.stopping then
+        return
+      end
       for _, line in ipairs(data) do
         if line ~= "" then
           vim.notify("[folio] " .. line, vim.log.levels.ERROR)
@@ -53,46 +89,67 @@ function M.start(callback)
       end
     end,
     on_exit = function(_, code)
-      if code and code ~= 0 then
+      local was_active = (active_server == handle)
+      if was_active then
+        active_server = nil
+      end
+
+      if not handle.ready then
+        flush_pending(
+          handle,
+          nil,
+          "folio backend exited before announcing a port (code " .. tostring(code) .. ")"
+        )
+      elseif code and code ~= 0 and not handle.stopping then
         vim.notify("[folio] backend exited with code " .. code, vim.log.levels.ERROR)
       end
-      if active_server and active_server.job_id == job_id then
-        active_server = nil
+
+      if was_active and not handle.stopping then
+        for _, listener in ipairs(exit_listeners) do
+          pcall(listener)
+        end
       end
     end,
   })
 
   if job_id <= 0 then
     active_server = nil
-    callback(nil, "failed to start folio (is the binary in $PATH?)")
+    flush_pending(handle, nil, "failed to start folio binary: " .. tostring(config.binary))
     return
   end
 
-  -- Now that we have the real job_id, store it.
   handle.job_id = job_id
 
-  -- Timeout: if the backend doesn't announce a port within 5 seconds, fail.
+  -- Timeout: if this exact server handle doesn't announce a port within 5s, fail.
   vim.defer_fn(function()
-    if active_server and not port_found then
+    if active_server == handle and not handle.ready then
+      flush_pending(handle, nil, "folio did not announce a port within 5 seconds")
       M.stop()
-      callback(nil, "folio did not announce a port within 5 seconds")
     end
   end, 5000)
 end
 
 --- stop terminates the Go sidecar process.
 function M.stop()
-  if not active_server or not active_server.job_id then
+  if not active_server then
     return
   end
-  vim.fn.jobstop(active_server.job_id)
+  local handle = active_server
+  handle.stopping = true
   active_server = nil
+
+  if not handle.ready then
+    flush_pending(handle, nil, "folio server stopped before ready")
+  end
+  if handle.job_id and handle.job_id > 0 then
+    vim.fn.jobstop(handle.job_id)
+  end
 end
 
 --- port returns the TCP port of the active server, or nil.
 ---@return integer|nil
 function M.port()
-  return active_server and active_server.port
+  return active_server and active_server.ready and active_server.port or nil
 end
 
 --- is_running returns true if the sidecar is alive.

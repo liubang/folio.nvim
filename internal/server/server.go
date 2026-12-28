@@ -21,13 +21,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,8 +60,9 @@ const (
 // the browser (via WebSocket). It owns the HTTP lifecycle and Markdown
 // rendering; all per-buffer client/cache bookkeeping is delegated to hub.
 type Server struct {
-	port    int
-	httpSrv *http.Server
+	port     int
+	httpSrv  *http.Server
+	upgrader websocket.Upgrader
 
 	renderer *markdown.Renderer
 	hub      *bufferHub
@@ -73,6 +75,9 @@ func New(port int) (*Server, error) {
 	s := &Server{
 		renderer: markdown.NewRenderer(),
 		hub:      newBufferHub(),
+	}
+	s.upgrader = websocket.Upgrader{
+		CheckOrigin: s.checkOrigin,
 	}
 
 	mux := http.NewServeMux()
@@ -117,12 +122,30 @@ func (s *Server) Port() int {
 	return s.port
 }
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true }, // localhost-only
+// checkOrigin guards the WebSocket endpoint against Cross-Site WebSocket
+// Hijacking (CSWSH): non-browser clients (no Origin header) are allowed, while
+// browser requests must originate from this exact localhost port.
+func (s *Server) checkOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	host := u.Hostname()
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		return false
+	}
+	return u.Port() == strconv.Itoa(s.port)
 }
 
-// parseBufnr extracts the buffer number from a URL path segment or query string.
-// Returns an error if the input is empty or not a valid integer.
+// parseBufnr extracts a positive Neovim buffer number from a URL path segment
+// or query string. Returns an error if the input is empty, non-numeric, or <= 0.
 func parseBufnr(s string) (int, error) {
 	if s == "" {
 		return 0, fmt.Errorf("empty bufnr")
@@ -132,6 +155,9 @@ func parseBufnr(s string) (int, error) {
 	n, err := strconv.Atoi(s)
 	if err != nil {
 		return 0, fmt.Errorf("invalid bufnr %q: %w", s, err)
+	}
+	if n <= 0 {
+		return 0, fmt.Errorf("bufnr must be positive, got %d", n)
 	}
 	return n, nil
 }
@@ -166,8 +192,8 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		relPath = parts[1]
 	}
 	if relPath == "" {
-		// Refuse bare directory requests — otherwise http.ServeFile would
-		// enumerate the work directory contents to the browser.
+		// Refuse bare directory requests — otherwise directory contents would
+		// be enumerated to the browser.
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -178,25 +204,35 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Prevent path traversal: resolve symlinks before checking the prefix
-	// so that a symlink pointing outside workDir is correctly rejected.
-	cleanWork, err := filepath.EvalSymlinks(workDir)
+	// Confine all opens (including symlink resolution) strictly inside workDir
+	// using os.OpenRoot, eliminating path traversal and TOCTOU races.
+	root, err := os.OpenRoot(workDir)
 	if err != nil {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	fullPath := filepath.Clean(filepath.Join(workDir, relPath))
-	evalPath, err := filepath.EvalSymlinks(fullPath)
+	defer root.Close()
+
+	f, err := root.Open(relPath)
 	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		if errors.Is(err, fs.ErrNotExist) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if !strings.HasPrefix(evalPath, cleanWork+string(os.PathSeparator)) && evalPath != cleanWork {
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		// Refuse directory requests (e.g. /files/1/. or /files/1/subdir/).
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
-	http.ServeFile(w, r, fullPath)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }
 
 // handleWebSocket upgrades an HTTP connection and registers the client for
@@ -212,30 +248,20 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("folio: websocket upgrade error: %v", err)
 		return
 	}
 
 	entry := newConnEntry(conn)
-	cachedData := s.hub.register(bufnr, entry)
-
-	// The replay write happens *after* registration releases the hub's lock:
-	// register() only snapshots the cached content under the lock, so a slow
-	// client here cannot block other connections (new registrations,
-	// broadcasts, cursor events).
-	if len(cachedData) > 0 {
-		if err := entry.send(cachedData); err != nil {
-			log.Printf("folio: replay write error (bufnr=%d): %v", bufnr, err)
-		}
-	}
+	s.hub.register(bufnr, entry)
 
 	// Read loop — drains any client→server messages (future: click-to-scroll-back).
 	go func() {
 		defer func() {
 			s.hub.unregister(bufnr, entry)
-			conn.Close()
+			entry.closeAsync(0, "")
 		}()
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
@@ -249,7 +275,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 // Lua plugin) and broadcasting rendered HTML to connected browsers.
 func (s *Server) RunStdinLoop() {
 	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 1024*1024), 10*1024*1024) // 1 MB initial, 10 MB max
+	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024) // 64 KB initial, 10 MB max
 
 	for scanner.Scan() {
 		var msg protocol.IncomingMessage
@@ -273,7 +299,6 @@ func (s *Server) RunStdinLoop() {
 	if err := scanner.Err(); err != nil {
 		log.Printf("folio: stdin scanner error: %v", err)
 	}
-	log.Println("folio: stdin closed, shutting down")
 }
 
 func (s *Server) handleContentChanged(msg *protocol.IncomingMessage) {
@@ -338,6 +363,5 @@ func (s *Server) Shutdown() {
 		if err := s.httpSrv.Shutdown(ctx); err != nil {
 			log.Printf("folio: http shutdown error: %v", err)
 		}
-		log.Println("folio: shutdown complete")
 	})
 }

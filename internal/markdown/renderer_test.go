@@ -444,3 +444,165 @@ func TestFootnote_UndefinedReferenceOmitted(t *testing.T) {
 		t.Errorf("orphan footnote definition should be dropped, got:\n%s", html)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Ordered lists starting at N != 1 must preserve the HTML start attribute.
+// ---------------------------------------------------------------------------
+
+func TestOrderedList_StartAttribute(t *testing.T) {
+	r := NewRenderer()
+	src := "3. third\n4. fourth\n\n1. first\n2. second\n"
+	out, err := r.Convert([]byte(src))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	html := string(out)
+	if !strings.Contains(html, `<ol start="3"`) {
+		t.Errorf("expected <ol start=\"3\">, got:\n%s", html)
+	}
+	if strings.Contains(html, `start="1"`) {
+		t.Errorf("did not expect redundant start=\"1\", got:\n%s", html)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Tight list items and table rows must carry per-item / per-row
+// data-source-line attributes for fine-grained scroll-sync.
+// ---------------------------------------------------------------------------
+
+func TestListItem_SourceLine(t *testing.T) {
+	r := NewRenderer()
+	src := "- alpha\n- beta\n- gamma\n"
+	out, err := r.Convert([]byte(src))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	html := string(out)
+	for _, want := range []string{
+		`<li data-source-line="1">alpha</li>`,
+		`<li data-source-line="2">beta</li>`,
+		`<li data-source-line="3">gamma</li>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("expected %q in:\n%s", want, html)
+		}
+	}
+}
+
+func TestTableRow_SourceLine(t *testing.T) {
+	r := NewRenderer()
+	src := "| H1 | H2 |\n|---|---|\n| r1a | r1b |\n| r2a | r2b |\n"
+	out, err := r.Convert([]byte(src))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	html := string(out)
+	for _, want := range []string{
+		"<thead>\n<tr data-source-line=\"1\">",
+		"<tbody>\n<tr data-source-line=\"3\">",
+		"<tr data-source-line=\"4\">",
+		"</tbody>",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("expected %q in:\n%s", want, html)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Document output must not wrap in <article> (frontend/index.html already
+// provides the outer <article class="folio-document" id="content">).
+// ---------------------------------------------------------------------------
+
+func TestDocument_NoNestedArticle(t *testing.T) {
+	r := NewRenderer()
+	out, err := r.Convert([]byte("# Title\n"))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	if strings.Contains(string(out), "<article") {
+		t.Errorf("unexpected <article> wrapper in rendered HTML:\n%s", string(out))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Heading plain-text extraction (replacing deprecated ast.Node.Text) handles
+// inline code, links, and formatting cleanly.
+// ---------------------------------------------------------------------------
+
+func TestHeading_SlugID_InlineCodeAndLinks(t *testing.T) {
+	r := NewRenderer()
+	src := "## Using `go test` with [Goldmark](https://example.com)\n"
+	out, err := r.Convert([]byte(src))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	if !strings.Contains(string(out), `id="using-go-test-with-goldmark"`) {
+		t.Errorf("expected id=using-go-test-with-goldmark, got:\n%s", string(out))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Math passthrough: Goldmark must not interpret underscores, asterisks, or
+// double-backslashes inside $...$ / $$...$$ as Markdown emphasis or escapes.
+// ---------------------------------------------------------------------------
+
+func TestMath_InlinePreservesLaTeXAndIgnoresCurrency(t *testing.T) {
+	r := NewRenderer()
+	src := "Formula $a_i + b_i = c_{i+1}$ and price $5 and $10.\n"
+	out, err := r.Convert([]byte(src))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	html := string(out)
+	if strings.Contains(html, "<em>") {
+		t.Errorf("underscores inside inline math were mangled into <em>:\n%s", html)
+	}
+	if !strings.Contains(html, `<span class="folio-math-inline">$a_i + b_i = c_{i+1}$</span>`) {
+		t.Errorf("expected preserved inline math span, got:\n%s", html)
+	}
+	if !strings.Contains(html, "price $5 and $10.") {
+		t.Errorf("currency values should remain plain text, got:\n%s", html)
+	}
+}
+
+func TestMath_BlockPreservesBackslashesAndSourceLine(t *testing.T) {
+	r := NewRenderer()
+	src := "Intro\n\n$$\n\\begin{aligned}\na_1 &= b_1 \\\\\nc_2 &< d_2\n\\end{aligned}\n$$\n\nAfter\n"
+	out, err := r.Convert([]byte(src))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	html := string(out)
+	for _, want := range []string{
+		`<div class="folio-math-block" data-source-line="3">`,
+		`\begin{aligned}`,
+		`a_1 &amp;= b_1 \\`,
+		`c_2 &amp;&lt; d_2`,
+		`\end{aligned}`,
+		`<p data-source-line="10">After</p>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("expected %q in:\n%s", want, html)
+		}
+	}
+	if strings.Contains(html, "<em>") {
+		t.Errorf("underscores inside math block were mangled into <em>:\n%s", html)
+	}
+}
+
+func TestMath_SingleLineBlockAndCodeSpanUntouched(t *testing.T) {
+	r := NewRenderer()
+	src := "$$ E = mc^2 $$\n\nInline code `$a_b$` stays code.\n"
+	out, err := r.Convert([]byte(src))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	html := string(out)
+	if !strings.Contains(html, `<div class="folio-math-block" data-source-line="1">`) {
+		t.Errorf("expected single-line math block, got:\n%s", html)
+	}
+	if !strings.Contains(html, `<code>$a_b$</code>`) {
+		t.Errorf("expected math inside code span to stay raw code, got:\n%s", html)
+	}
+}

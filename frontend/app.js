@@ -18,7 +18,7 @@
     // clashed with the stroke-based copy/TOC/close icons elsewhere).
     note:      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 10.5v-3.25"/><path d="M8 5.5h.01"/></svg>',
     tip:       '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 14.5h4"/><path d="M6.5 12.5h3"/><path d="M8 1.5a4.5 4.5 0 0 0-2.4 8.31c.44.28.9.9.9 1.44v.25h3v-.25c0-.53.46-1.16.9-1.44A4.5 4.5 0 0 0 8 1.5Z"/></svg>',
-    important: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 2.5h13v9h-8l-3 3v-3h-2Z"/><path d="M8 5.25v3"/><path d="M8 10.5h.01"/></svg>',
+    important: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 2.5h13v9h-8l3 3v-3h-2Z"/><path d="M8 5.25v3"/><path d="M8 10.5h.01"/></svg>',
     warning:   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8.02 1.85a.6.6 0 0 1 1.03 0l6.1 10.6a.6.6 0 0 1-.52.9H2.44a.6.6 0 0 1-.52-.9Z"/><path d="M8 6.25v3"/><path d="M8 11.5h.01"/></svg>',
     caution:   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 1.5h6l3.5 3.5v6L11 14.5H5L1.5 11v-6Z"/><path d="M8 5.25v3"/><path d="M8 10.5h.01"/></svg>'
   };
@@ -35,7 +35,10 @@
   injectStaticIcons();
 
   // ── WebSocket connection ──────────────────────────────────────
-  var bufnr = new URLSearchParams(location.search).get("bufnr") || "1";
+  // RFC 6455 application-level close code matching protocol.CloseBufferClosed.
+  var CLOSE_BUFFER_CLOSED = 4000;
+  var rawBufnr = new URLSearchParams(location.search).get("bufnr") || "1";
+  var bufnr = /^\d+$/.test(rawBufnr) ? rawBufnr : "1";
   var protocol = location.protocol === "https:" ? "wss:" : "ws:";
   var wsUrl = protocol + "//" + location.host + "/ws/?bufnr=" + bufnr;
   var ws;
@@ -64,10 +67,19 @@
         console.error("folio: failed to parse message", e);
       }
     };
-    ws.onclose = function() {
+    ws.onclose = function(ev) {
+      statusDotEl.classList.remove("connected");
+      if (ev && ev.code === CLOSE_BUFFER_CLOSED) {
+        // Explicit buffer close (:FolioClose or :bd): stop auto-reconnecting
+        // so this tab does not silently re-attach to an inactive buffer.
+        overlayEl.textContent = "Preview closed for this buffer.";
+        overlayEl.classList.add("disconnected");
+        statusTextEl.textContent = "folio · closed (buf " + bufnr + ")";
+        return;
+      }
+      overlayEl.textContent = "Disconnected — Neovim session ended.";
       overlayEl.classList.add("disconnected");
       statusTextEl.textContent = "folio · disconnected";
-      statusDotEl.classList.remove("connected");
       reconnectDelay = Math.min(reconnectDelay * 2, 30000);
       setTimeout(connect, reconnectDelay);
     };
@@ -90,11 +102,44 @@
     document.title = filename ? filename + " — folio" : DEFAULT_TITLE;
   }
 
+  // ── Preserve <details> open state across live re-renders ─────
+  // Replacing contentEl.innerHTML resets any <details> the user manually
+  // toggled open. Snapshot open states by (summary text, occurrence index)
+  // before replacement and re-apply them afterward.
+  function snapshotDetailsState(root) {
+    var openKeys = Object.create(null);
+    var seen = Object.create(null);
+    root.querySelectorAll('details').forEach(function(d) {
+      var summary = d.querySelector(':scope > summary');
+      var label = summary ? summary.textContent.trim() : '';
+      var idx = seen[label] || 0;
+      seen[label] = idx + 1;
+      if (d.hasAttribute('open')) {
+        openKeys[label + '\x00' + idx] = true;
+      }
+    });
+    return openKeys;
+  }
+
+  function restoreDetailsState(root, openKeys) {
+    var seen = Object.create(null);
+    root.querySelectorAll('details').forEach(function(d) {
+      var summary = d.querySelector(':scope > summary');
+      var label = summary ? summary.textContent.trim() : '';
+      var idx = seen[label] || 0;
+      seen[label] = idx + 1;
+      if (openKeys[label + '\x00' + idx]) {
+        d.setAttribute('open', '');
+      }
+    });
+  }
+
   function handleMessage(msg) {
     switch (msg.type) {
       case "render":
         updateTitle(msg.filename);
-        if (msg.html) {
+        if (typeof msg.html === 'string') {
+          var openDetails = snapshotDetailsState(contentEl);
           currentScrollLine = null;  // reset — DOM is about to be replaced
           // Sanitize untrusted markdown HTML before injection. goldmark
           // runs with WithUnsafe() (to allow e.g. <details>), so raw
@@ -105,6 +150,7 @@
             ? DOMPurify.sanitize(msg.html, { ADD_ATTR: ['id'] })
             : msg.html;
           contentEl.innerHTML = safeHtml;
+          restoreDetailsState(contentEl, openDetails);
           window.enhanceContent(contentEl);
         }
         if (msg.scroll_to_line) {
@@ -125,9 +171,12 @@
   window.enhanceContent = function enhanceContent(root) {
     // Each enhancement runs independently so a failure in one (e.g. a
     // malformed Mermaid block) cannot prevent the rest from rendering.
+    // Note: renderMermaidDiagrams runs *before* addCopyButtons and
+    // highlightCode so Mermaid blocks are not touched by highlight.js or
+    // given copy buttons before being replaced.
     var steps = [
-      rewriteAssetUrls, addCopyButtons, highlightCode, processAdmonitions,
-      wrapTables, markTaskListItems, renderMermaidDiagrams, renderMath,
+      rewriteAssetUrls, renderMermaidDiagrams, addCopyButtons, highlightCode,
+      processAdmonitions, wrapTables, markTaskListItems, renderMath,
       attachImageLightbox, buildTOC
     ];
     for (var i = 0; i < steps.length; i++) {
@@ -140,7 +189,7 @@
   function rewriteAssetUrls(root) {
     root.querySelectorAll("img[src]").forEach(function(img) {
       var src = img.getAttribute("src");
-      if (src && !/^(https?:|data:|#|\/)/.test(src)) {
+      if (src && !/^(https?:|data:|blob:|#|\/)/i.test(src)) {
         img.src = "/files/" + bufnr + "/" + src;
       }
     });
@@ -154,6 +203,7 @@
       var btn = document.createElement('button');
       btn.className = 'folio-copy-btn';
       btn.title = 'Copy code';
+      btn.setAttribute('aria-label', 'Copy code');
       btn.innerHTML = ICONS.copy;
       btn.addEventListener('click', function() {
         var text = code.textContent;
@@ -174,6 +224,7 @@
   function highlightCode(root) {
     if (typeof hljs === 'undefined') return;
     root.querySelectorAll('pre code[class*="language-"]').forEach(function(el) {
+      if (el.classList.contains('language-mermaid')) return;
       hljs.highlightElement(el);
     });
   }
@@ -181,10 +232,12 @@
   // ── GitHub-flavored admonitions ─────────────────────────────
   function processAdmonitions(root) {
     root.querySelectorAll('blockquote').forEach(function(bq) {
-      var firstP = bq.querySelector('p');
+      // Only inspect a direct child <p> so a nested blockquote carrying
+      // [!NOTE] does not accidentally style its enclosing blockquote.
+      var firstP = bq.querySelector(':scope > p');
       if (!firstP) return;
       var text = firstP.innerHTML;
-      var match = text.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i);
+      var match = text.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*<br\s*\/?>\s*|\s*)/i);
       if (!match) return;
       var type = match[1].toLowerCase();
       bq.classList.add('admonition-' + type);
@@ -192,7 +245,7 @@
       var titleDiv = document.createElement('div');
       titleDiv.className = 'admonition-title';
       titleDiv.innerHTML = icon + ' ' + type.charAt(0).toUpperCase() + type.slice(1);
-      // Remove the [!TYPE] prefix from the paragraph.
+      // Remove the [!TYPE] prefix (and any trailing hard-break <br>) from the paragraph.
       firstP.innerHTML = text.replace(match[0], '');
       if (firstP.innerHTML.trim() === '') {
         firstP.remove();
@@ -221,12 +274,20 @@
   }
 
   // ── Mermaid diagram rendering ───────────────────────────────
-  if (typeof mermaid !== 'undefined') {
+  function initMermaid() {
+    if (typeof mermaid === 'undefined') return;
     try {
       var mermaidTheme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
         ? 'dark' : 'default';
       mermaid.initialize({ startOnLoad: false, theme: mermaidTheme });
     } catch(e) {}
+  }
+  initMermaid();
+  if (window.matchMedia) {
+    var darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+    if (darkMq.addEventListener) {
+      darkMq.addEventListener('change', initMermaid);
+    }
   }
 
   function renderMermaidDiagrams(root) {
@@ -238,12 +299,22 @@
       var pre = code.parentElement;
       var div = document.createElement('div');
       div.className = 'mermaid';
+      // Preserve data-source-line so scroll-sync still anchors on Mermaid blocks.
+      var srcLine = pre.getAttribute('data-source-line');
+      if (srcLine) div.setAttribute('data-source-line', srcLine);
       div.textContent = code.textContent;
       pre.parentElement.replaceChild(div, pre);
       toRender.push(div);
     });
     if (toRender.length > 0) {
-      try { mermaid.run({ nodes: toRender }); } catch(e) { console.warn('Mermaid error:', e); }
+      try {
+        var result = mermaid.run({ nodes: toRender });
+        if (result && typeof result.catch === 'function') {
+          result.catch(function(e) { console.warn('Mermaid error:', e); });
+        }
+      } catch(e) {
+        console.warn('Mermaid error:', e);
+      }
     }
   }
 
@@ -251,10 +322,24 @@
   function renderMath(root) {
     if (typeof renderMathInElement === 'undefined') return;
     try {
-      renderMathInElement(root, {
+      // Dollar-delimited math ($...$ and $$...$$) is already parsed and
+      // wrapped by the Go backend using currency-safe Pandoc rules, so only
+      // render dollar delimiters inside those wrappers. Running `$` globally
+      // on root would falsely turn currency text like "$5 and $10" into math.
+      var dollarOpts = {
         delimiters: [
           {left: '$$', right: '$$', display: true},
-          {left: '$', right: '$', display: false},
+          {left: '$', right: '$', display: false}
+        ],
+        throwOnError: false
+      };
+      root.querySelectorAll('.folio-math-block, .folio-math-inline').forEach(function(el) {
+        renderMathInElement(el, dollarOpts);
+      });
+
+      // Still support LaTeX \(...\) and \[...\] delimiters across the document.
+      renderMathInElement(root, {
+        delimiters: [
           {left: '\\[', right: '\\]', display: true},
           {left: '\\(', right: '\\)', display: false}
         ],
@@ -425,38 +510,57 @@
     if (line === currentScrollLine) return;
     currentScrollLine = line;
 
-    var prev = contentEl.querySelector(".folio-cursor-line");
-    if (prev) prev.classList.remove("folio-cursor-line");
+    var prevHighlight = contentEl.querySelector(".folio-cursor-line");
+    if (prevHighlight) prevHighlight.classList.remove("folio-cursor-line");
 
-    var target = contentEl.querySelector('[data-source-line="' + line + '"]');
+    var allBlocks = contentEl.querySelectorAll("[data-source-line]");
+    if (allBlocks.length === 0) return;
 
-    if (!target) {
-      var allBlocks = contentEl.querySelectorAll("[data-source-line]");
-      var best = null;
-      for (var i = 0; i < allBlocks.length; i++) {
-        var l = parseInt(allBlocks[i].getAttribute("data-source-line"), 10);
-        if (l <= line && (!best || l > best.l)) {
-          best = { el: allBlocks[i], l: l };
+    // Find the last block with line <= target (anchor before) and the first
+    // block strictly after it (anchor after) for linear interpolation.
+    var before = null;
+    var after = null;
+    for (var i = 0; i < allBlocks.length; i++) {
+      var el = allBlocks[i];
+      var l = parseInt(el.getAttribute("data-source-line"), 10);
+      if (isNaN(l)) continue;
+      if (l <= line) {
+        // Prefer the deepest/latest element matching the same source line
+        // (e.g. a <li> or <tr> inside a <ul> or <table>).
+        if (!before || l >= before.l) {
+          before = { el: el, l: l };
         }
+      } else if (!after || l < after.l) {
+        after = { el: el, l: l };
       }
-      // Fallback: if no block precedes the target line, use the first block.
-      if (!best && allBlocks.length > 0) {
-        best = { el: allBlocks[0], l: parseInt(allBlocks[0].getAttribute("data-source-line"), 10) };
-      }
-      target = best ? best.el : null;
     }
 
-    if (!target) return;
+    if (!before) {
+      before = {
+        el: allBlocks[0],
+        l: parseInt(allBlocks[0].getAttribute("data-source-line"), 10) || 1
+      };
+    }
 
-    target.classList.add("folio-cursor-line");
+    before.el.classList.add("folio-cursor-line");
 
-    // Compute the absolute position of the target within the document and
-    // scroll there directly.  Using element position + pageYOffset is more
-    // reliable than scrollIntoView, especially for large scroll distances.
-    var rect = target.getBoundingClientRect();
-    var targetTop = rect.top + window.pageYOffset;
+    var beforeTop = before.el.getBoundingClientRect().top + window.pageYOffset;
+    var targetTop = beforeTop;
+
+    // Linearly interpolate between adjacent source-line anchors when the
+    // cursor is inside a multi-line block (such as a long code block or
+    // paragraph) so scrolling tracks smoothly instead of jumping abruptly.
+    if (after && after.l > before.l && line > before.l) {
+      var afterTop = after.el.getBoundingClientRect().top + window.pageYOffset;
+      if (afterTop > beforeTop) {
+        var ratio = (line - before.l) / (after.l - before.l);
+        targetTop = beforeTop + ratio * (afterTop - beforeTop);
+      }
+    }
+
     var margin = window.innerHeight * 0.1;
-    window.scrollTo(0, Math.max(0, targetTop - margin));
+    var scrollY = Math.max(0, targetTop - margin);
+    window.scrollTo({ top: scrollY, behavior: 'instant' });
   }
 
   // ── Bootstrap ───────────────────────────────────────────────
