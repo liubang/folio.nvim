@@ -31,8 +31,11 @@ CPU-heavy work on the Neovim main thread. Styling uses a clean
   individual list items, table rows, math blocks, and Mermaid diagrams)
 - **Dynamic tab titles** — browser tab title reflects the active filename
   (`README.md — folio`) so multiple preview tabs stay easy to distinguish
-- **Live reload** — buffer changes are pushed instantly (debounced) to the
-  browser while preserving expanded `<details>` states
+- **Live reload & external file sync** — buffer changes are pushed instantly
+  (debounced) while preserving expanded `<details>` states; external edits on
+  disk (including atomic save-and-rename) are watched via libuv `fs_event`,
+  automatically reloading unmodified buffers in Neovim and re-rendering the
+  browser preview
 - **Multi-buffer** — each Neovim buffer gets its own browser tab, cleaned up
   automatically on `:FolioClose`, `:bd`, or Neovim exit
 - **Off-main-thread** — Markdown parsing and HTML generation run in a Go
@@ -68,6 +71,7 @@ CPU-heavy work on the Neovim main thread. Styling uses a clean
       -- port = 0,           -- TCP port (0 = auto-assign)
       -- debounce_ms = 150,  -- content sync debounce in ms
       -- auto_start = false, -- auto-open preview for markdown buffers
+      -- watch_file = true,  -- auto-reload buffer & preview on external edits
       -- filetypes = { "markdown" },
     })
   end,
@@ -112,6 +116,10 @@ require("folio").setup({
 
   -- Automatically open the preview when entering a markdown buffer.
   auto_start = false,
+
+  -- Watch the markdown file on disk via libuv fs_event and automatically reload
+  -- unmodified buffers (and re-render the browser preview) on external edits.
+  watch_file = true,
 
   -- Filetypes that folio treats as markdown.
   filetypes = { "markdown" },

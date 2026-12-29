@@ -21,6 +21,7 @@ end
 ---@field debounce_ms  integer  Debounce interval in ms for content sync (default: 150)
 ---@field binary       string   Path or name of the Go backend binary (default: "<plugin_dir>/build/folio")
 ---@field auto_start   boolean  Automatically open preview for markdown files (default: false)
+---@field watch_file   boolean  Watch the file on disk and auto-sync buffer & preview on external edits (default: true)
 ---@field filetypes    string[] Filetypes to treat as markdown (default: {"markdown"})
 
 ---@type folio.Config
@@ -29,6 +30,7 @@ M.config = {
   debounce_ms = 150,
   binary = default_binary(),
   auto_start = false,
+  watch_file = true,
   filetypes = { "markdown" },
 }
 
@@ -41,6 +43,7 @@ function M.setup(opts)
     debounce_ms = 150,
     binary = default_binary(),
     auto_start = false,
+    watch_file = true,
     filetypes = { "markdown" },
   }
   M.config = vim.tbl_deep_extend("force", base, opts)
