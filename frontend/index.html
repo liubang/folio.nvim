@@ -6,21 +6,24 @@
   <title>folio preview</title>
   <!-- KaTeX for LaTeX math -->
   <link rel="stylesheet" href="/vendor/katex/katex.min.css">
-  <!-- Syntax highlight themes -->
-  <link rel="stylesheet" href="/vendor/highlight.js/github.min.css" media="(prefers-color-scheme: light)">
-  <link rel="stylesheet" href="/vendor/highlight.js/github-dark.min.css" media="(prefers-color-scheme: dark)">
-  <!-- folio's own theme (Minimal-derived design system) -->
+  <!-- Syntax highlight themes (switched dynamically with manual/system theme) -->
+  <link id="hljs-light" rel="stylesheet" href="/vendor/highlight.js/github.min.css" media="(prefers-color-scheme: light)">
+  <link id="hljs-dark" rel="stylesheet" href="/vendor/highlight.js/github-dark.min.css" media="(prefers-color-scheme: dark)">
+  <!-- folio editorial paper theme -->
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <div id="folio-overlay">Disconnected — Neovim session ended.</div>
 
-  <!-- TOC toggle button — shown once the document has at least one heading.
-       Icon markup is injected by app.js (ICONS.toc) so every SVG icon in the
-       app has a single source of truth instead of being duplicated here. -->
-  <button class="folio-toc-toggle" id="folio-toc-toggle" title="Table of contents" aria-label="Table of contents"></button>
+  <!-- Quiet frameless margin icons: theme switcher + TOC toggle.
+       SVG icon markup is injected by app.js from the unified ICONS map. -->
+  <div class="folio-toolbar" id="folio-toolbar">
+    <button class="folio-tool-btn" id="folio-theme-toggle" title="Theme: System" aria-label="Switch color theme"></button>
+    <button class="folio-tool-btn folio-toc-toggle" id="folio-toc-toggle" title="Table of contents" aria-label="Table of contents"></button>
+  </div>
+
   <div class="folio-toc-backdrop" id="folio-toc-backdrop"></div>
-  <aside class="folio-toc-panel" id="folio-toc-panel">
+  <aside class="folio-toc-panel" id="folio-toc-panel" aria-label="Table of contents">
     <div class="folio-toc-header">
       <span class="folio-toc-title">Contents</span>
       <button class="folio-toc-close" id="folio-toc-close" title="Close" aria-label="Close table of contents"></button>
@@ -28,10 +31,14 @@
     <ul class="folio-toc-list" id="folio-toc-list"></ul>
   </aside>
 
-  <article class="folio-document" id="content">
-    <p style="color: var(--fg-secondary);">Waiting for content from Neovim…</p>
-  </article>
-  <div id="folio-status">
+  <main class="folio-main">
+    <article class="folio-document" id="content">
+      <p class="folio-placeholder">Waiting for content from Neovim…</p>
+    </article>
+  </main>
+
+  <!-- Quiet marginalia status indicator -->
+  <div id="folio-status" role="status" aria-live="polite">
     <span class="folio-status-dot" id="folio-dot"></span>
     <span id="folio-status-text">folio · disconnected</span>
   </div>

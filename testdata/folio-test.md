@@ -204,7 +204,7 @@ $$
 用反斜杠定界符的公式：
 
 \[
-f(x) = \sum\_{n=0}^{\infty} \frac{f^{(n)}(0)}{n!} x^n
+f(x) = \sum_{n=0}^{\infty} \frac{f^{(n)}(0)}{n!} x^n
 \]
 
 ## Mermaid 图表

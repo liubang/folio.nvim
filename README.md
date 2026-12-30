@@ -4,24 +4,28 @@ A high-performance, browser-level Markdown live preview plugin for Neovim.
 
 Powered by a **Go sidecar** that parses Markdown and pushes rendered HTML to your
 browser over WebSocket. The Lua plugin stays lean — no regex, no parsing, no
-CPU-heavy work on the Neovim main thread. Styling uses a clean
-**Obsidian Minimal-inspired** design system with automatic light and dark modes.
+CPU-heavy work on the Neovim main thread. Styling uses a quiet
+**Editorial Paper** design system (warm paper & charcoal ink, booktabs tables,
+and manual or system light/dark mode).
 
 ## Features
 
-- **Minimal-inspired design system** — clean typography, headings, code blocks,
-  tables, blockquotes, task lists, footnotes, and callouts in light & dark modes
+- **Editorial Paper design system** — warm uncoated-paper light mode & warm
+  charcoal dark mode (with System / Light / Dark switcher), clear book-style
+  heading hierarchy, booktabs three-line tables, borderless code blocks,
+  `==highlight==` marks, footnotes, and left-ruled callouts
 - **Table of Contents (TOC) sidebar** — auto-generated from document headings
   with GitHub-style slug anchors, active-section tracking, and smooth navigation
 - **Footnotes** — PHP Markdown Extra footnotes (`[^1]` / `[^1]: ...`) with
   backlinks and scroll-sync support
 - **Syntax highlighting** — code blocks highlighted with
   [highlight.js](https://highlightjs.org/) (light + dark themes)
-- **Math support** — inline (`$...$`) and display (`$$...$$`) math via
-  [KaTeX](https://katex.org/), with server-side passthrough so Goldmark never
-  mangles underscores or backslashes inside formulas
+- **Math support** — inline (`$...$`, `\(...\)`) and display (`$$...$$`,
+  `\[...\]`) math via [KaTeX](https://katex.org/), with server-side passthrough
+  so Goldmark never mangles underscores or backslashes inside formulas
 - **Diagram support** — [Mermaid](https://mermaid.js.org/) diagrams rendered
-  client-side with automatic dark-mode theme detection
+  client-side with a paper-matched pigment theme that live-re-renders on theme
+  switches
 - **Admonitions** — GitHub-flavored `> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`,
   `> [!IMPORTANT]`, `> [!CAUTION]` callouts with unified stroke icons
 - **Image lightbox** — click images to view full-size in an overlay

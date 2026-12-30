@@ -30,17 +30,18 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-// KindMathBlock is the AST node kind for fenced $$...$$ display math blocks.
+// KindMathBlock is the AST node kind for display math blocks ($$...$$ and \[...\]).
 var KindMathBlock = ast.NewNodeKind("FolioMathBlock")
 
-// KindMathInline is the AST node kind for $...$ inline math spans.
+// KindMathInline is the AST node kind for inline math spans ($...$ and \(...\)).
 var KindMathInline = ast.NewNodeKind("FolioMathInline")
 
-// MathBlock represents a display math block delimited by $$.
+// MathBlock represents a display math block delimited by $$ or \[...\].
 type MathBlock struct {
 	ast.BaseBlock
 	StartOffset int
-	InlineBody  []byte // populated for single-line `$$ expr $$` blocks
+	InlineBody  []byte // populated for single-line `$$ expr $$` or `\[ expr \]` blocks
+	CloseDelim  string // "$$" or `\]`
 }
 
 func (n *MathBlock) Kind() ast.NodeKind { return KindMathBlock }
@@ -48,7 +49,7 @@ func (n *MathBlock) Dump(source []byte, level int) {
 	ast.DumpHelper(n, source, level, nil, nil)
 }
 
-// MathInline represents an inline math span ($...$ or $$...$$ inside text).
+// MathInline represents an inline math span ($...$, $$...$$, or \(...\)).
 type MathInline struct {
 	ast.BaseInline
 	Raw     []byte
@@ -60,11 +61,12 @@ func (n *MathInline) Dump(source []byte, level int) {
 	ast.DumpHelper(n, source, level, nil, nil)
 }
 
-// mathBlockParser parses $$ ... $$ display math blocks so Goldmark does not
-// mangle LaTeX underscores, asterisks, or double-backslashes before KaTeX runs.
+// mathBlockParser parses $$...$$ and \[...\] display math blocks so Goldmark
+// does not mangle LaTeX underscores, asterisks, or backslash escapes before
+// KaTeX renders them.
 type mathBlockParser struct{}
 
-func (p *mathBlockParser) Trigger() []byte { return []byte{'$'} }
+func (p *mathBlockParser) Trigger() []byte { return []byte{'$', '\\'} }
 
 func (p *mathBlockParser) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
 	line, seg := reader.PeekLine()
@@ -73,30 +75,41 @@ func (p *mathBlockParser) Open(parent ast.Node, reader text.Reader, pc parser.Co
 		return nil, parser.NoChildren
 	}
 	rest := line[pos:]
-	if !bytes.HasPrefix(rest, []byte("$$")) {
+
+	var closeDelim []byte
+	switch {
+	case bytes.HasPrefix(rest, []byte("$$")):
+		closeDelim = []byte("$$")
+	case bytes.HasPrefix(rest, []byte(`\[`)):
+		closeDelim = []byte(`\]`)
+	default:
 		return nil, parser.NoChildren
 	}
 
 	afterOpen := rest[2:]
 	trimmed := bytes.TrimRight(afterOpen, " \t\r\n")
 
-	// Single-line display math: `$$ E = mc^2 $$`
-	if len(trimmed) >= 2 && bytes.HasSuffix(trimmed, []byte("$$")) {
+	// Single-line display math: `$$ E = mc^2 $$` or `\[ E = mc^2 \]`
+	if len(trimmed) >= 2 && bytes.HasSuffix(trimmed, closeDelim) {
 		body := bytes.TrimSpace(trimmed[:len(trimmed)-2])
 		node := &MathBlock{
 			StartOffset: seg.Start + pos,
 			InlineBody:  append([]byte(nil), body...),
+			CloseDelim:  string(closeDelim),
 		}
 		reader.AdvanceToEOL()
 		return node, parser.NoChildren
 	}
 
-	// Opening delimiter of a multi-line block: allow only whitespace after `$$`.
+	// Opening delimiter of a multi-line block: allow only whitespace after opener.
 	if len(trimmed) > 0 {
 		return nil, parser.NoChildren
 	}
 
-	node := &MathBlock{StartOffset: seg.Start + pos}
+	node := &MathBlock{
+		StartOffset: seg.Start + pos,
+		CloseDelim:  string(closeDelim),
+	}
 	reader.AdvanceToEOL()
 	return node, parser.NoChildren
 }
@@ -107,15 +120,20 @@ func (p *mathBlockParser) Continue(node ast.Node, reader text.Reader, pc parser.
 		return parser.Close
 	}
 
+	closeDelim := []byte(mb.CloseDelim)
+	if len(closeDelim) == 0 {
+		closeDelim = []byte("$$")
+	}
+
 	line, seg := reader.PeekLine()
 	trimmed := bytes.TrimSpace(line)
-	if bytes.Equal(trimmed, []byte("$$")) {
+	if bytes.Equal(trimmed, closeDelim) {
 		reader.AdvanceToEOL()
 		return parser.Close
 	}
-	// Also handle closing `$$` at the end of the last formula line.
-	if bytes.HasSuffix(trimmed, []byte("$$")) && !bytes.HasSuffix(trimmed, []byte(`\$$`)) {
-		bodyLen := bytes.LastIndex(line, []byte("$$"))
+	// Also handle closing delimiter at the end of the last formula line.
+	if bytes.HasSuffix(trimmed, closeDelim) && (string(closeDelim) != "$$" || !bytes.HasSuffix(trimmed, []byte(`\$$`))) {
+		bodyLen := bytes.LastIndex(line, closeDelim)
 		if bodyLen > 0 {
 			mb.Lines().Append(text.NewSegment(seg.Start, seg.Start+bodyLen))
 		}
@@ -132,15 +150,46 @@ func (p *mathBlockParser) Close(node ast.Node, reader text.Reader, pc parser.Con
 func (p *mathBlockParser) CanInterruptParagraph() bool                                { return true }
 func (p *mathBlockParser) CanAcceptIndentedLine() bool                                { return true }
 
-// mathInlineParser parses $...$ (and inline $$...$$) without allowing Goldmark
-// to interpret `_`, `*`, `\\`, etc. inside the TeX expression.
+// mathInlineParser parses $...$, inline $$...$$, \(...\), and inline \[...\]
+// without allowing Goldmark to interpret `_`, `*`, or backslash escapes inside
+// the TeX expression.
 type mathInlineParser struct{}
 
-func (p *mathInlineParser) Trigger() []byte { return []byte{'$'} }
+func (p *mathInlineParser) Trigger() []byte { return []byte{'$', '\\'} }
 
 func (p *mathInlineParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
 	line, _ := block.PeekLine()
-	if len(line) < 3 || line[0] != '$' {
+	if len(line) < 3 {
+		return nil
+	}
+
+	// Backslash-delimited inline math `\(...\)`.
+	// Note: inline `\[...\]` is intentionally NOT parsed here because CommonMark
+	// uses `\[` / `\]` as escaped literal brackets in prose (e.g. `\[not a link\]`);
+	// display `\[...\]` is handled at the block level by mathBlockParser instead.
+	if line[0] == '\\' {
+		if line[1] != '(' {
+			return nil
+		}
+		for i := 2; i+1 < len(line); i++ {
+			if line[i] == '\n' || line[i] == '\r' {
+				return nil
+			}
+			if line[i] == '\\' && line[i+1] == ')' && !isEscaped(line, i) {
+				body := line[2:i]
+				if len(bytes.TrimSpace(body)) == 0 {
+					return nil
+				}
+				block.Advance(i + 2)
+				return &MathInline{
+					Raw: append([]byte(nil), body...),
+				}
+			}
+		}
+		return nil
+	}
+
+	if line[0] != '$' {
 		return nil
 	}
 

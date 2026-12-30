@@ -1,21 +1,19 @@
 (function() {
   // ── SVG icons ──────────────────────────────────────────────────
   // Single source of truth for every icon in the app (UI chrome +
-  // admonition markers). All icons share one visual language — 16x16,
-  // stroke-based, 1.5px rounded strokes — so the interface reads as one
-  // coherent icon set instead of mixing stroke and filled styles.
-  // index.html intentionally ships empty <button> shells for the TOC
-  // toggle/close buttons; injectStaticIcons() fills them in at startup so
-  // there is exactly one place (this object) where each icon is defined.
+  // admonition markers). Unified 16x16 stroke-based visual language.
   var ICONS = {
     copy:  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-1a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v1"/></svg>',
     check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5"/></svg>',
     toc:   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></svg>',
     close: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l10 10M13 3L3 13"/></svg>',
 
-    // Admonition markers — same stroke language as the UI icons above
-    // (previously these were filled GitHub Octicons, which visually
-    // clashed with the stroke-based copy/TOC/close icons elsewhere).
+    // Theme mode icons
+    sun:    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.05 1.05M11.55 11.55l1.05 1.05M12.6 3.4l-1.05 1.05M4.45 11.55L3.4 12.6"/></svg>',
+    moon:   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 9.6A5.75 5.75 0 0 1 6.4 2.5a5.75 5.75 0 1 0 7.1 7.1Z"/></svg>',
+    system: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="8.5" rx="1.5"/><path d="M5.5 13.5h5M8 11v2.5"/></svg>',
+
+    // Admonition markers
     note:      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 10.5v-3.25"/><path d="M8 5.5h.01"/></svg>',
     tip:       '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 14.5h4"/><path d="M6.5 12.5h3"/><path d="M8 1.5a4.5 4.5 0 0 0-2.4 8.31c.44.28.9.9.9 1.44v.25h3v-.25c0-.53.46-1.16.9-1.44A4.5 4.5 0 0 0 8 1.5Z"/></svg>',
     important: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 2.5h13v9h-8l3 3v-3h-2Z"/><path d="M8 5.25v3"/><path d="M8 10.5h.01"/></svg>',
@@ -23,9 +21,6 @@
     caution:   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 1.5h6l3.5 3.5v6L11 14.5H5L1.5 11v-6Z"/><path d="M8 5.25v3"/><path d="M8 10.5h.01"/></svg>'
   };
 
-  // Fill in the empty icon buttons shipped by index.html — keeps the icon
-  // markup defined exactly once (in ICONS above) instead of duplicated
-  // between this file and index.html.
   function injectStaticIcons() {
     var toc = document.getElementById('folio-toc-toggle');
     var close = document.getElementById('folio-toc-close');
@@ -33,6 +28,86 @@
     if (close) close.innerHTML = ICONS.close;
   }
   injectStaticIcons();
+
+  // ── Theme management (System / Light / Dark) ─────────────────
+  var THEME_STORAGE_KEY = 'folio-theme';
+  var THEME_CYCLE = ['system', 'light', 'dark'];
+  var themeToggleEl = document.getElementById('folio-theme-toggle');
+  var hljsLightLink = document.getElementById('hljs-light');
+  var hljsDarkLink = document.getElementById('hljs-dark');
+  var darkMediaQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function getSavedTheme() {
+    try {
+      var v = localStorage.getItem(THEME_STORAGE_KEY);
+      if (v === 'light' || v === 'dark' || v === 'system') return v;
+    } catch (e) {}
+    return 'system';
+  }
+
+  function isEffectiveDark(mode) {
+    if (mode === 'dark') return true;
+    if (mode === 'light') return false;
+    return !!(darkMediaQuery && darkMediaQuery.matches);
+  }
+
+  function applyTheme(mode, rerenderDiagrams) {
+    var root = document.documentElement;
+    if (mode === 'light' || mode === 'dark') {
+      root.setAttribute('data-theme', mode);
+    } else {
+      root.removeAttribute('data-theme');
+    }
+
+    // Keep highlight.js stylesheets aligned with manual/system theme.
+    if (hljsLightLink && hljsDarkLink) {
+      if (mode === 'light') {
+        hljsLightLink.media = 'all';
+        hljsDarkLink.media = 'not all';
+      } else if (mode === 'dark') {
+        hljsLightLink.media = 'not all';
+        hljsDarkLink.media = 'all';
+      } else {
+        hljsLightLink.media = '(prefers-color-scheme: light)';
+        hljsDarkLink.media = '(prefers-color-scheme: dark)';
+      }
+    }
+
+    if (themeToggleEl) {
+      var icon = mode === 'light' ? ICONS.sun : (mode === 'dark' ? ICONS.moon : ICONS.system);
+      var label = mode === 'light' ? 'Theme: Light (click for Dark)'
+        : (mode === 'dark' ? 'Theme: Dark (click for System)'
+        : 'Theme: System (click for Light)');
+      themeToggleEl.innerHTML = icon;
+      themeToggleEl.title = label;
+      themeToggleEl.setAttribute('aria-label', label);
+    }
+
+    initMermaid();
+    if (rerenderDiagrams) {
+      rerenderExistingMermaid(contentEl);
+    }
+  }
+
+  var currentThemeMode = getSavedTheme();
+  applyTheme(currentThemeMode, false);
+
+  if (themeToggleEl) {
+    themeToggleEl.addEventListener('click', function() {
+      var idx = THEME_CYCLE.indexOf(currentThemeMode);
+      currentThemeMode = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+      try { localStorage.setItem(THEME_STORAGE_KEY, currentThemeMode); } catch (e) {}
+      applyTheme(currentThemeMode, true);
+    });
+  }
+
+  if (darkMediaQuery && darkMediaQuery.addEventListener) {
+    darkMediaQuery.addEventListener('change', function() {
+      if (currentThemeMode === 'system') {
+        applyTheme('system', true);
+      }
+    });
+  }
 
   // ── WebSocket connection ──────────────────────────────────────
   // RFC 6455 application-level close code matching protocol.CloseBufferClosed.
@@ -70,8 +145,6 @@
     ws.onclose = function(ev) {
       statusDotEl.classList.remove("connected");
       if (ev && ev.code === CLOSE_BUFFER_CLOSED) {
-        // Explicit buffer close (:FolioClose or :bd): stop auto-reconnecting
-        // so this tab does not silently re-attach to an inactive buffer.
         overlayEl.textContent = "Preview closed for this buffer.";
         overlayEl.classList.add("disconnected");
         statusTextEl.textContent = "folio · closed (buf " + bufnr + ")";
@@ -89,10 +162,6 @@
   }
 
   // ── Browser tab title ────────────────────────────────────────
-  // Reflects the markdown file currently being previewed so multiple
-  // preview tabs (one per Neovim buffer) are distinguishable, e.g.
-  // "README.md — folio". Falls back to the static title when Neovim
-  // hasn't reported a filename yet (e.g. an unsaved [No Name] buffer).
   var DEFAULT_TITLE = document.title;
   var currentTitleFilename = null;
   function updateTitle(filename) {
@@ -103,9 +172,6 @@
   }
 
   // ── Preserve <details> open state across live re-renders ─────
-  // Replacing contentEl.innerHTML resets any <details> the user manually
-  // toggled open. Snapshot open states by (summary text, occurrence index)
-  // before replacement and re-apply them afterward.
   function snapshotDetailsState(root) {
     var openKeys = Object.create(null);
     var seen = Object.create(null);
@@ -140,12 +206,7 @@
         updateTitle(msg.filename);
         if (typeof msg.html === 'string') {
           var openDetails = snapshotDetailsState(contentEl);
-          currentScrollLine = null;  // reset — DOM is about to be replaced
-          // Sanitize untrusted markdown HTML before injection. goldmark
-          // runs with WithUnsafe() (to allow e.g. <details>), so raw
-          // <script> / on* handlers could otherwise execute in the
-          // browser. DOMPurify strips those while preserving
-          // data-source-line and normal HTML.
+          currentScrollLine = null;
           var safeHtml = (typeof DOMPurify !== 'undefined')
             ? DOMPurify.sanitize(msg.html, { ADD_ATTR: ['id'] })
             : msg.html;
@@ -166,23 +227,33 @@
   }
 
   // ── Post-render enhancements ─────────────────────────────────
-
-  // Exposed on window so static previews (render-test) can call it on load.
   window.enhanceContent = function enhanceContent(root) {
-    // Each enhancement runs independently so a failure in one (e.g. a
-    // malformed Mermaid block) cannot prevent the rest from rendering.
-    // Note: renderMermaidDiagrams runs *before* addCopyButtons and
-    // highlightCode so Mermaid blocks are not touched by highlight.js or
-    // given copy buttons before being replaced.
     var steps = [
       rewriteAssetUrls, renderMermaidDiagrams, addCopyButtons, highlightCode,
       processAdmonitions, wrapTables, markTaskListItems, renderMath,
-      attachImageLightbox, buildTOC
+      attachImageLightbox, buildTOC, addHeadingAnchors
     ];
     for (var i = 0; i < steps.length; i++) {
       try { steps[i](root); }
       catch (e) { console.warn('folio: enhancement step failed:', e); }
     }
+  };
+
+  // ── Heading hover anchor links ──────────────────────────────
+  function addHeadingAnchors(root) {
+    root.querySelectorAll('h1[id], h2[id], h3[id], h4[id]').forEach(function(h) {
+      if (h.querySelector('.folio-heading-anchor')) return;
+      var a = document.createElement('a');
+      a.className = 'folio-heading-anchor';
+      a.href = '#' + h.id;
+      a.textContent = '#';
+      a.setAttribute('aria-label', 'Link to section');
+      a.addEventListener('click', function(e) {
+        e.preventDefault();
+        navigateToHeading(h);
+      });
+      h.insertBefore(a, h.firstChild);
+    });
   }
 
   // ── Asset URL rewriting ─────────────────────────────────────
@@ -232,8 +303,6 @@
   // ── GitHub-flavored admonitions ─────────────────────────────
   function processAdmonitions(root) {
     root.querySelectorAll('blockquote').forEach(function(bq) {
-      // Only inspect a direct child <p> so a nested blockquote carrying
-      // [!NOTE] does not accidentally style its enclosing blockquote.
       var firstP = bq.querySelector(':scope > p');
       if (!firstP) return;
       var text = firstP.innerHTML;
@@ -245,7 +314,6 @@
       var titleDiv = document.createElement('div');
       titleDiv.className = 'admonition-title';
       titleDiv.innerHTML = icon + ' ' + type.charAt(0).toUpperCase() + type.slice(1);
-      // Remove the [!TYPE] prefix (and any trailing hard-break <br>) from the paragraph.
       firstP.innerHTML = text.replace(match[0], '');
       if (firstP.innerHTML.trim() === '') {
         firstP.remove();
@@ -273,20 +341,107 @@
     });
   }
 
-  // ── Mermaid diagram rendering ───────────────────────────────
+  // ── Mermaid diagram rendering (palette-synced base theme) ───
+  function readCssVar(name, fallback) {
+    var val = getComputedStyle(document.documentElement).getPropertyValue(name);
+    return (val && val.trim()) ? val.trim() : fallback;
+  }
+
   function initMermaid() {
     if (typeof mermaid === 'undefined') return;
     try {
-      var mermaidTheme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
-        ? 'dark' : 'default';
-      mermaid.initialize({ startOnLoad: false, theme: mermaidTheme });
-    } catch(e) {}
+      var dark = isEffectiveDark(currentThemeMode);
+      var bg1 = readCssVar('--bg1', dark ? '#1a1917' : '#faf9f5');
+      var bg2 = readCssVar('--bg2', dark ? '#22211e' : '#f1efe7');
+      var tx1 = readCssVar('--tx1', dark ? '#e5e2d9' : '#1f1e1b');
+      var tx2 = readCssVar('--tx2', dark ? '#a29c90' : '#5b574f');
+      var ui1 = readCssVar('--ui1', dark ? '#2f2d28' : '#e4e0d5');
+      var ui2 = readCssVar('--ui2', dark ? '#444039' : '#cbc5b7');
+      var ax1 = readCssVar('--ax1', dark ? '#7ca6c4' : '#2d5a7b');
+      var fontSans = readCssVar('--font-sans', 'sans-serif');
+
+      // Muted earthy pigment palette for pie slices (paper-print tones, never neon)
+      var pieColors = dark
+        ? ['#7ca6c4', '#79ab89', '#d4a158', '#a88fc0', '#d4766c', '#73a8a8', '#c2b086', '#949aa3']
+        : ['#2d5a7b', '#3b6b4c', '#966122', '#644b78', '#9b3b33', '#3b7375', '#7b6b46', '#5e646e'];
+
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: 'base',
+        themeVariables: {
+          darkMode: dark,
+          background: bg1,
+          fontFamily: fontSans,
+          fontSize: '14px',
+          primaryColor: bg2,
+          primaryTextColor: tx1,
+          primaryBorderColor: ui2,
+          secondaryColor: bg1,
+          secondaryTextColor: tx1,
+          secondaryBorderColor: ui2,
+          tertiaryColor: bg2,
+          tertiaryTextColor: tx2,
+          tertiaryBorderColor: ui2,
+          lineColor: tx2,
+          textColor: tx1,
+          mainBkg: bg2,
+          nodeBorder: ui2,
+          clusterBkg: bg1,
+          clusterBorder: ui2,
+          edgeLabelBackground: bg1,
+          actorBkg: bg2,
+          actorBorder: ui2,
+          actorTextColor: tx1,
+          signalColor: tx2,
+          signalTextColor: tx1,
+
+          // Gantt
+          gridColor: ui1,
+          sectionBkgColor: bg2,
+          altSectionBkgColor: bg1,
+          sectionBkgColor2: bg2,
+          taskBkgColor: dark ? '#2d2b26' : '#e8e4da',
+          taskBorderColor: ui2,
+          taskTextColor: tx1,
+          taskTextDarkColor: tx1,
+          taskTextOutsideColor: tx2,
+          doneTaskBkgColor: bg2,
+          doneTaskBorderColor: ui2,
+          activeTaskBkgColor: ax1,
+          activeTaskBorderColor: ax1,
+          todayLineColor: ax1,
+
+          // Pie chart
+          pie1: pieColors[0],
+          pie2: pieColors[1],
+          pie3: pieColors[2],
+          pie4: pieColors[3],
+          pie5: pieColors[4],
+          pie6: pieColors[5],
+          pie7: pieColors[6],
+          pie8: pieColors[7],
+          pieTitleTextColor: tx1,
+          pieSectionTextColor: dark ? '#1a1917' : '#faf9f5',
+          pieLegendTextColor: tx1,
+          pieStrokeColor: bg1,
+          pieStrokeWidth: '2px',
+          pieOuterStrokeWidth: '1px',
+          pieOuterStrokeColor: ui1,
+          pieOpacity: '0.9'
+        }
+      });
+    } catch (e) {}
   }
-  initMermaid();
-  if (window.matchMedia) {
-    var darkMq = window.matchMedia('(prefers-color-scheme: dark)');
-    if (darkMq.addEventListener) {
-      darkMq.addEventListener('change', initMermaid);
+
+  function runMermaidNodes(nodes) {
+    if (typeof mermaid === 'undefined' || nodes.length === 0) return;
+    try {
+      var result = mermaid.run({ nodes: nodes });
+      if (result && typeof result.catch === 'function') {
+        result.catch(function(e) { console.warn('Mermaid error:', e); });
+      }
+    } catch (e) {
+      console.warn('Mermaid error:', e);
     }
   }
 
@@ -299,33 +454,33 @@
       var pre = code.parentElement;
       var div = document.createElement('div');
       div.className = 'mermaid';
-      // Preserve data-source-line so scroll-sync still anchors on Mermaid blocks.
       var srcLine = pre.getAttribute('data-source-line');
       if (srcLine) div.setAttribute('data-source-line', srcLine);
-      div.textContent = code.textContent;
+      var src = code.textContent;
+      div.dataset.mermaidSrc = src;
+      div.textContent = src;
       pre.parentElement.replaceChild(div, pre);
       toRender.push(div);
     });
-    if (toRender.length > 0) {
-      try {
-        var result = mermaid.run({ nodes: toRender });
-        if (result && typeof result.catch === 'function') {
-          result.catch(function(e) { console.warn('Mermaid error:', e); });
-        }
-      } catch(e) {
-        console.warn('Mermaid error:', e);
-      }
-    }
+    runMermaidNodes(toRender);
+  }
+
+  function rerenderExistingMermaid(root) {
+    if (!root || typeof mermaid === 'undefined') return;
+    var nodes = [];
+    root.querySelectorAll('.mermaid').forEach(function(div) {
+      if (!div.dataset.mermaidSrc) return;
+      div.removeAttribute('data-processed');
+      div.textContent = div.dataset.mermaidSrc;
+      nodes.push(div);
+    });
+    runMermaidNodes(nodes);
   }
 
   // ── KaTeX math rendering ────────────────────────────────────
   function renderMath(root) {
     if (typeof renderMathInElement === 'undefined') return;
     try {
-      // Dollar-delimited math ($...$ and $$...$$) is already parsed and
-      // wrapped by the Go backend using currency-safe Pandoc rules, so only
-      // render dollar delimiters inside those wrappers. Running `$` globally
-      // on root would falsely turn currency text like "$5 and $10" into math.
       var dollarOpts = {
         delimiters: [
           {left: '$$', right: '$$', display: true},
@@ -337,7 +492,6 @@
         renderMathInElement(el, dollarOpts);
       });
 
-      // Still support LaTeX \(...\) and \[...\] delimiters across the document.
       renderMathInElement(root, {
         delimiters: [
           {left: '\\[', right: '\\]', display: true},
@@ -345,7 +499,7 @@
         ],
         throwOnError: false
       });
-    } catch(e) { console.warn('KaTeX render error:', e); }
+    } catch (e) { console.warn('KaTeX render error:', e); }
   }
 
   // ── Image lightbox ──────────────────────────────────────────
@@ -370,18 +524,13 @@
   });
 
   // ── Table of Contents (TOC) ──────────────────────────────────
-  // Built from the rendered headings (h1–h6), each of which carries a
-  // stable `id` attribute assigned by the Go renderer (GitHub-style slug,
-  // de-duplicated per document). Clicking an entry smooth-scrolls to the
-  // heading and updates the URL hash; scrolling the document highlights
-  // the entry closest to (at or above) the viewport top.
   var tocToggleEl = document.getElementById('folio-toc-toggle');
   var tocPanelEl = document.getElementById('folio-toc-panel');
   var tocListEl = document.getElementById('folio-toc-list');
   var tocBackdropEl = document.getElementById('folio-toc-backdrop');
   var tocCloseEl = document.getElementById('folio-toc-close');
-  var tocLinks = [];       // cached <a> elements, in document order
-  var tocHeadings = [];    // matching heading elements, in document order
+  var tocLinks = [];
+  var tocHeadings = [];
   var tocScrollRaf = null;
 
   function buildTOC(root) {
@@ -442,10 +591,8 @@
 
   function updateActiveTOCEntry() {
     if (tocHeadings.length === 0) return;
-    // Find the last heading whose top is at or above a small offset from
-    // the viewport top; that's the section currently being read.
     var activeIdx = 0;
-    var threshold = 80; // px from top — accounts for scroll-margin-top feel
+    var threshold = 80;
     for (var i = 0; i < tocHeadings.length; i++) {
       var top = tocHeadings[i].getBoundingClientRect().top;
       if (top - threshold <= 0) {
@@ -505,7 +652,6 @@
   }, { passive: true });
 
   // ── Scroll sync: anchor interpolation ───────────────────────
-
   function scrollToLine(line) {
     if (line === currentScrollLine) return;
     currentScrollLine = line;
@@ -516,8 +662,6 @@
     var allBlocks = contentEl.querySelectorAll("[data-source-line]");
     if (allBlocks.length === 0) return;
 
-    // Find the last block with line <= target (anchor before) and the first
-    // block strictly after it (anchor after) for linear interpolation.
     var before = null;
     var after = null;
     for (var i = 0; i < allBlocks.length; i++) {
@@ -525,8 +669,6 @@
       var l = parseInt(el.getAttribute("data-source-line"), 10);
       if (isNaN(l)) continue;
       if (l <= line) {
-        // Prefer the deepest/latest element matching the same source line
-        // (e.g. a <li> or <tr> inside a <ul> or <table>).
         if (!before || l >= before.l) {
           before = { el: el, l: l };
         }
@@ -547,9 +689,6 @@
     var beforeTop = before.el.getBoundingClientRect().top + window.pageYOffset;
     var targetTop = beforeTop;
 
-    // Linearly interpolate between adjacent source-line anchors when the
-    // cursor is inside a multi-line block (such as a long code block or
-    // paragraph) so scrolling tracks smoothly instead of jumping abruptly.
     if (after && after.l > before.l && line > before.l) {
       var afterTop = after.el.getBoundingClientRect().top + window.pageYOffset;
       if (afterTop > beforeTop) {

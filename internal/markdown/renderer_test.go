@@ -606,3 +606,41 @@ func TestMath_SingleLineBlockAndCodeSpanUntouched(t *testing.T) {
 		t.Errorf("expected math inside code span to stay raw code, got:\n%s", html)
 	}
 }
+
+func TestMath_BackslashDelimiters(t *testing.T) {
+	r := NewRenderer()
+	src := "Inline \\(x_1 + x_2\\) and escaped \\[not math\\].\n\n\\[\nf(x) = \\sum_{n=0}^{\\infty} x^n\n\\]\n"
+	out, err := r.Convert([]byte(src))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	html := string(out)
+	if !strings.Contains(html, `<span class="folio-math-inline">$x_1 + x_2$</span>`) {
+		t.Errorf("expected inline \\(...\\) math span, got:\n%s", html)
+	}
+	if !strings.Contains(html, `and escaped [not math].`) {
+		t.Errorf("expected inline \\[...\\] to stay CommonMark escaped brackets, got:\n%s", html)
+	}
+	if !strings.Contains(html, `<div class="folio-math-block" data-source-line="3">`) {
+		t.Errorf("expected block \\[...\\] math div with source line, got:\n%s", html)
+	}
+	if !strings.Contains(html, `\sum_{n=0}^{\infty}`) {
+		t.Errorf("expected raw TeX preserved in \\[...\\] block, got:\n%s", html)
+	}
+}
+
+func TestMark_HighlightSyntax(t *testing.T) {
+	r := NewRenderer()
+	src := "This is ==highlighted== text and `==not highlighted==`.\n"
+	out, err := r.Convert([]byte(src))
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	html := string(out)
+	if !strings.Contains(html, `<mark>highlighted</mark>`) {
+		t.Errorf("expected <mark>highlighted</mark>, got:\n%s", html)
+	}
+	if !strings.Contains(html, `<code>==not highlighted==</code>`) {
+		t.Errorf("expected code span untouched, got:\n%s", html)
+	}
+}

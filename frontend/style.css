@@ -1,132 +1,103 @@
 /* ═══════════════════════════════════════════════════════════════
-   Minimal design system
-   A port of @kepano/obsidian-minimal for folio's standalone preview.
-
-   obsidian-minimal is an *overlay* theme that layers on top of the
-   Obsidian app CSS — it mostly defines CSS variables and thin
-   overrides rather than full element rendering. Folio has no
-   Obsidian runtime, so this stylesheet ports Minimal's design
-   language (HSL color system, tight borderless headings, small-caps
-   h5/h6, round checkboxes, subtle tables/quotes/code, 40rem column)
-   onto folio's plain <article> DOM, while keeping every JS hook
-   (.folio-copy-btn, .admonition-*, .task-list-item, .folio-cursor-line,
-   .folio-lightbox, #folio-status, …) intact.
-
-   Change --base-h/s/l or --accent-h/s/l below to retint the whole
-   palette, exactly like Minimal's color schemes.
+   folio.nvim — Editorial Paper Design System
+   Warm uncoated paper, charcoal ink, booktabs three-line tables,
+   muted pigment accents, and zero decorative chrome.
    ═══════════════════════════════════════════════════════════════ */
 :root {
-  /* Dynamic color roots (HSL) — Minimal's dynamic-color system */
-  --base-h: 0;        /* Base hue     */
-  --base-s: 0%;       /* Base saturation */
-  --base-l: 96%;      /* Base lightness — 100 is white */
-  --accent-h: 201;    /* Accent hue   */
-  --accent-s: 17%;    /* Accent saturation */
-  --accent-l: 50%;    /* Accent lightness */
-
-  /* Typography
-     CJK fonts are appended to --font-sans (after the Latin faces) so
-     Chinese prose falls back to a proper CJK face instead of the browser's
-     arbitrary default, while Latin glyphs still resolve to -apple-system /
-     Segoe UI / etc. first.
-     --font-mono intentionally stays Latin-only: CJK monospace fonts (Sarasa
-     Mono SC, Noto Sans Mono CJK SC, …) ship noticeably wider/heavier Latin
-     glyphs than SF Mono/JetBrains Mono, so mixing them in made plain
-     English code look off. Any CJK characters inside code blocks (e.g.
-     Chinese comments) fall back to the browser's default monospace CJK
-     font instead — a minor tradeoff worth making to keep normal code
-     rendering sharp. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Ubuntu,
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto,
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
     "Source Han Sans SC", sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, monospace;
+  --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code",
+    ui-monospace, monospace;
   --font-size: 16px;
-  --line-height: 1.5;
+  --line-height: 1.75;
 
-  /* Layout — content width.
-     Minimal 原版用 40rem（在 Obsidian 里约 720–800px），但对 folio 这种
-     技术文档预览（宽表格、长代码、Mermaid 图）偏窄。960px (60rem) 对齐
-     GitHub 的渲染宽度，散文可读、表格代码不挤。窄屏走 min() 兜底按 88%
-     视口收缩。 */
-  --line-width: 60rem;
-  --max-width: 88%;
+  /* Generous editorial-technical column measure (~864px inner at 58rem outer) */
+  --line-width: 58rem;
+  --max-width: 92%;
 
-  /* Radius */
+  /* Restraint: small radii, generous breathing rhythm */
+  --radius-sm: 3px;
   --radius: 4px;
-  --image-radius: 8px;
+  --p-spacing: 1.25rem;
+  --heading-spacing: 2.35em;
+  --list-indent: 1.65em;
 
-  /* Borders */
-  --border-width: 1px;
+  /* Light palette — warm uncoated paper & letterpress charcoal ink */
+  --bg1: #faf9f5;
+  --bg2: #f1efe7;
+  --bg3: rgba(31, 30, 27, 0.045);
+  --ui1: #e4e0d5;
+  --ui2: #cbc5b7;
+  --ui3: #9b9485;
+  --tx1: #1f1e1b;
+  --tx2: #5b574f;
+  --tx3: #8c867a;
+  --tx-code: #34312b;
+  --ax1: #2d5a7b;         /* muted Prussian slate */
+  --ax2: #1e415a;
+  --ax-soft: rgba(45, 90, 123, 0.055);
+  --hl1: rgba(45, 90, 123, 0.16);
+  --hl2: rgba(218, 178, 76, 0.30);
 
-  /* Blockquote */
-  --nested-padding: 30px;
-
-  /* Lists */
-  --list-indent: 2em;
-  --list-spacing: 0.075em;
-
-  /* Checkboxes — Minimal default is circular */
-  --checkbox-radius: 50%;
-
-  /* Block rhythm */
-  --p-spacing: 1.75rem;
-  --heading-spacing: 2em;
-
-  /* Minimal accent color palette (same in light + dark) */
-  --color-red:    #d04255;
-  --color-orange: #d5763f;
-  --color-yellow: #e5b567;
-  --color-green:  #a8c373;
-  --color-cyan:   #73bbb2;
-  --color-blue:   #6c99bb;
-  --color-purple: #9e86c8;
-  --color-pink:   #b05279;
+  /* Earthy pigment accents (Light) */
+  --color-blue:   #2d5a7b;  /* Prussian slate  */
+  --color-green:  #3b6b4c;  /* Sage moss       */
+  --color-purple: #644b78;  /* Muted plum      */
+  --color-yellow: #966122;  /* Warm ochre      */
+  --color-red:    #9b3b33;  /* Venetian red    */
 }
 
-/* Light (default) derived palette — mirrors Minimal minimal-default-light */
-:root {
-  --bg1: #ffffff;
-  --bg2: hsl(var(--base-h), var(--base-s), var(--base-l));
-  --bg3: hsla(var(--base-h), var(--base-s), calc(var(--base-l) - 50%), 0.12);
-  --ui1: hsl(var(--base-h), var(--base-s), calc(var(--base-l) - 6%));
-  --ui2: hsl(var(--base-h), var(--base-s), calc(var(--base-l) - 12%));
-  --ui3: hsl(var(--base-h), var(--base-s), calc(var(--base-l) - 20%));
-  --tx1: hsl(var(--base-h), var(--base-s), calc(var(--base-l) - 90%));
-  --tx2: hsl(var(--base-h), calc(var(--base-s) - 20%), calc(var(--base-l) - 50%));
-  --tx3: hsl(var(--base-h), calc(var(--base-s) - 10%), calc(var(--base-l) - 25%));
-  --tx4: hsl(var(--base-h), calc(var(--base-s) - 10%), calc(var(--base-l) - 60%));
-  --ax1: hsl(var(--accent-h), var(--accent-s), var(--accent-l));
-  --ax2: hsl(var(--accent-h), var(--accent-s), calc(var(--accent-l) - 8%));
-  --ax3: hsl(var(--accent-h), var(--accent-s), calc(var(--accent-l) + 6%));
-  --hl1: hsla(var(--accent-h), 50%, calc(var(--base-l) - 20%), 30%);
-  --hl2: rgba(255, 225, 0, 0.5);
-  --sp1: #ffffff;
-
-  /* Semantic alias used by inline JS (see index.html's loading placeholder) */
-  --fg-secondary: var(--tx2);
-}
-
+/* Warm charcoal-ink Dark palette (OS preference or manual data-theme="dark") */
 @media (prefers-color-scheme: dark) {
-  :root {
-    /* Minimal default dark: tonal, not pure black */
-    --base-l: 15%;
-    --accent-l: 60%;
-    --bg1: hsl(var(--base-h), var(--base-s), var(--base-l));
-    --bg2: hsl(var(--base-h), var(--base-s), calc(var(--base-l) - 2%));
-    --bg3: hsla(var(--base-h), var(--base-s), calc(var(--base-l) + 40%), 0.12);
-    --ui1: hsl(var(--base-h), var(--base-s), calc(var(--base-l) + 6%));
-    --ui2: hsl(var(--base-h), var(--base-s), calc(var(--base-l) + 12%));
-    --ui3: hsl(var(--base-h), var(--base-s), calc(var(--base-l) + 20%));
-    --tx1: hsl(var(--base-h), calc(var(--base-s) - 10%), calc(var(--base-l) + 67%));
-    --tx2: hsl(var(--base-h), calc(var(--base-s) - 20%), calc(var(--base-l) + 45%));
-    --tx3: hsl(var(--base-h), calc(var(--base-s) - 10%), calc(var(--base-l) + 20%));
-    --tx4: hsl(var(--base-h), calc(var(--base-s) - 10%), calc(var(--base-l) + 50%));
-    --ax1: hsl(var(--accent-h), var(--accent-s), var(--accent-l));
-    --ax2: hsl(var(--accent-h), var(--accent-s), calc(var(--accent-l) + 8%));
-    --ax3: hsl(var(--accent-h), var(--accent-s), calc(var(--accent-l) - 5%));
-    --hl1: hsla(var(--accent-h), 50%, 40%, 30%);
-    --hl2: rgba(255, 177, 80, 0.3);
+  :root:not([data-theme="light"]) {
+    --bg1: #1a1917;
+    --bg2: #22211e;
+    --bg3: rgba(235, 232, 223, 0.05);
+    --ui1: #2f2d28;
+    --ui2: #444039;
+    --ui3: #6c675d;
+    --tx1: #e5e2d9;
+    --tx2: #a29c90;
+    --tx3: #746f65;
+    --tx-code: #d7d2c6;
+    --ax1: #7ca6c4;
+    --ax2: #9ec0d9;
+    --ax-soft: rgba(124, 166, 196, 0.10);
+    --hl1: rgba(124, 166, 196, 0.22);
+    --hl2: rgba(214, 173, 74, 0.22);
+
+    --color-blue:   #7ca6c4;
+    --color-green:  #79ab89;
+    --color-purple: #a88fc0;
+    --color-yellow: #d4a158;
+    --color-red:    #d4766c;
   }
+}
+
+:root[data-theme="dark"] {
+  --bg1: #1a1917;
+  --bg2: #22211e;
+  --bg3: rgba(235, 232, 223, 0.05);
+  --ui1: #2f2d28;
+  --ui2: #444039;
+  --ui3: #6c675d;
+  --tx1: #e5e2d9;
+  --tx2: #a29c90;
+  --tx3: #746f65;
+  --tx-code: #d7d2c6;
+  --ax1: #7ca6c4;
+  --ax2: #9ec0d9;
+  --ax-soft: rgba(124, 166, 196, 0.10);
+  --hl1: rgba(124, 166, 196, 0.22);
+  --hl2: rgba(214, 173, 74, 0.22);
+
+  --color-blue:   #7ca6c4;
+  --color-green:  #79ab89;
+  --color-purple: #a88fc0;
+  --color-yellow: #d4a158;
+  --color-red:    #d4766c;
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -137,6 +108,7 @@
 html {
   font-size: var(--font-size);
   -webkit-text-size-adjust: 100%;
+  background: var(--bg1);
 }
 
 body {
@@ -145,292 +117,396 @@ body {
   color: var(--tx1);
   line-height: var(--line-height);
   font-weight: 400;
-  padding: 2.5rem 1.5rem 4rem;
-  /* Minimal block-width.scss:6 — min(line-width, max-width) 让窄屏按
-     88% 收缩，大屏不超过 line-width。 */
-  max-width: min(var(--line-width), var(--max-width));
-  margin: 0 auto;
-  /* Font rendering:
-     - antialiased/grayscale avoid macOS's subpixel-AA "bold halo" look —
-       correct for a dark-capable UI regardless of theme.
-     - text-rendering: optimizeSpeed (not optimizeLegibility) for body text.
-       optimizeLegibility enables kerning/ligatures, but on long documents
-       Chromium's layout cost for it grows with text length and mostly
-       benefits headings, not paragraphs; kerning is applied explicitly
-       below instead, and headings opt into optimizeLegibility on their own
-       (short strings, real payoff from ligatures/kerning).
-     - font-kerning declared explicitly rather than left to the UA default. */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeSpeed;
   font-kerning: normal;
   word-wrap: break-word;
   overflow-wrap: break-word;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.folio-main {
+  max-width: min(var(--line-width), var(--max-width));
+  margin: 0 auto;
+  padding: 4.5rem 2rem 6.5rem;
+}
+
+.folio-placeholder {
+  color: var(--tx3);
+  font-size: 0.94rem;
 }
 
 ::selection { background: var(--hl1); }
 
-/* Monospace text (code, kbd, status bar, language badges) never needs
-   ligatures — some mono fonts (Fira Code, Cascadia Code) fuse sequences
-   like "->" "!=" "=>" into single glyphs, which is a nice touch in an
-   editor but is unexpected/undesirable in a document preview: it makes
-   copy-pasted code look different from what's rendered and is pure
-   overhead for fonts (SF Mono, JetBrains Mono) that don't have programming
-   ligatures anyway. Centralized here via attribute selector so every
-   var(--font-mono) consumer gets it without repeating the declaration. */
 code, kbd, #folio-status, article pre > code[data-lang]::before {
   font-variant-ligatures: none;
 }
 
-/* Styled scrollbar (Minimal styled-scrollbar) */
-::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--ui1); border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: var(--ui2); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--ui3); }
 
 /* ═══════════════════════════════════════════════════════════════
-   Headings — Minimal: small, tight, borderless; small-caps h5/h6
+   Headings — editorial book typography with distinct lead H1 masthead
    ═══════════════════════════════════════════════════════════════ */
 article h1, article h2, article h3, article h4 {
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-  /* Headings are short strings, so the extra kerning/ligature-shaping cost
-     of optimizeLegibility is negligible while the payoff (tighter, more
-     polished glyph spacing) is most visible here — unlike body text where
-     the same setting scales badly with length for little visual gain. */
+  color: var(--tx1);
   text-rendering: optimizeLegibility;
+  font-feature-settings: "kern" 1, "liga" 1;
 }
 article h1, article h2, article h3, article h4, article h5, article h6 {
+  position: relative;
   margin-top: var(--heading-spacing);
-  margin-bottom: 0.5em;
-  /* Headings carry an anchor id for TOC deep-linking; offset the scroll
-     target so a fixed/sticky element (none currently, but future-proof)
-     would not cover the heading. */
-  scroll-margin-top: 1.5rem;
+  margin-bottom: 0.7em;
+  scroll-margin-top: 2rem;
 }
 article > h1:first-child,
 article > h2:first-child,
 article > h3:first-child { margin-top: 0; }
 
-article h1 { font-size: 1.25em;  font-weight: 600; }
-article h2 { font-size: 1.1em;   font-weight: 600; }
-article h3 { font-size: 1.05em;  font-weight: 600; }
-article h4 { font-size: 1em;     font-weight: 500; }
-article h5 { font-size: 0.85em;  font-weight: 500; font-variant: small-caps; }
-article h6 { font-size: 0.85em;  font-weight: 400; font-variant: small-caps; color: var(--tx2); }
+article h1 {
+  font-size: 1.82rem;
+  font-weight: 700;
+  letter-spacing: -0.026em;
+  line-height: 1.25;
+  margin-top: 2.8em;
+  margin-bottom: 1.15rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--ui1);
+}
+/* Lead document title: ceremonial book-masthead scale + short ink rule */
+article > h1:first-child {
+  font-size: 2.15rem;
+  font-weight: 700;
+  letter-spacing: -0.032em;
+  line-height: 1.24;
+  margin-bottom: 1.75rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid var(--ui1);
+}
+article > h1:first-child::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 2.75rem;
+  height: 2px;
+  background: var(--tx1);
+  opacity: 0.72;
+}
+article > h1:first-child.folio-cursor-line::after {
+  left: 0.75rem;
+}
+article h2 {
+  font-size: 1.44rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  margin-top: 2.65em;
+  margin-bottom: 0.8em;
+}
+article h3 {
+  font-size: 1.16rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  line-height: 1.38;
+  margin-top: 2em;
+  margin-bottom: 0.6em;
+}
+article h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.004em;
+  line-height: 1.45;
+  color: var(--tx2);
+  margin-top: 1.6em;
+  margin-bottom: 0.45em;
+}
+article h5 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+  color: var(--tx2);
+  margin-top: 1.45em;
+  margin-bottom: 0.4em;
+}
+article h6 {
+  font-size: 0.82rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tx3);
+  margin-top: 1.35em;
+  margin-bottom: 0.35em;
+}
 
-/* Reduce gap between consecutive same-level headings */
-article h2 + h2 { margin-top: 1em; }
-article h3 + h3 { margin-top: 0.75em; }
+article h1 + h2 { margin-top: 1.35em; }
+article h2 + h3 { margin-top: 1.05em; }
+article h3 + h4 { margin-top: 0.9em; }
+article h4 + h5 { margin-top: 0.9em; }
+article h5 + h6 { margin-top: 0.85em; }
+
+/* Quiet margin anchor `#` revealed on heading hover */
+.folio-heading-anchor {
+  position: absolute;
+  left: -1.35em;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--tx3);
+  text-decoration: none !important;
+  opacity: 0;
+  font-weight: 400;
+  font-size: 0.8em;
+  padding-right: 0.3em;
+  transition: opacity 0.14s ease, color 0.14s ease;
+  user-select: none;
+}
+article h1:hover .folio-heading-anchor,
+article h2:hover .folio-heading-anchor,
+article h3:hover .folio-heading-anchor,
+article h4:hover .folio-heading-anchor,
+.folio-heading-anchor:focus-visible {
+  opacity: 1;
+}
+.folio-heading-anchor:hover { color: var(--ax1); }
 
 /* ═══════════════════════════════════════════════════════════════
-   Paragraph, inline elements
+   Paragraph & inline typography
    ═══════════════════════════════════════════════════════════════ */
 article p { margin: 0 0 var(--p-spacing); }
 article p:last-child { margin-bottom: 0; }
 
 article a {
   color: var(--ax1);
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ax1) 38%, transparent);
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
+  transition: color 0.14s ease, text-decoration-color 0.14s ease;
 }
 article a:hover {
   color: var(--ax2);
-  text-decoration: underline;
+  text-decoration-color: var(--ax2);
 }
 
-article strong { font-weight: 600; }
+article strong { font-weight: 600; color: var(--tx1); }
 article em { font-style: italic; }
-article del { color: var(--tx2); text-decoration: line-through; }
+article del { color: var(--tx3); text-decoration: line-through; }
 article mark {
   background: var(--hl2);
-  padding: 0.1em 0.2em;
+  color: inherit;
+  padding: 0.06em 0.24em;
   border-radius: 2px;
 }
 article abbr[title] {
-  text-decoration: underline dotted;
+  text-decoration: underline dotted var(--tx3);
+  text-underline-offset: 0.2em;
   cursor: help;
 }
-article sup, article sub { font-size: 0.75em; }
+article sup, article sub {
+  font-size: 0.74em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+article sup { top: -0.45em; }
+article sub { bottom: -0.2em; }
+
 article kbd {
   display: inline-block;
-  padding: 3px 5px;
+  padding: 0.12em 0.42em;
   font-family: var(--font-mono);
-  font-size: 0.8em;
-  line-height: 10px;
+  font-size: 0.78em;
+  line-height: 1.25;
   color: var(--tx1);
-  vertical-align: middle;
-  background-color: var(--bg2);
+  vertical-align: 0.04em;
+  background: var(--bg2);
   border: 1px solid var(--ui2);
-  border-bottom-color: var(--ui3);
-  border-radius: var(--radius);
-  box-shadow: inset 0 -1px 0 var(--ui2);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Inline code — Minimal: subtle background, no border
+   Inline code — borderless warm paper tint
    ═══════════════════════════════════════════════════════════════ */
 article :not(pre) > code {
   font-family: var(--font-mono);
   font-size: 0.85em;
-  color: var(--tx4);
-  padding: 0.1em 0.35em;
+  color: var(--tx-code);
+  padding: 0.12em 0.36em;
   background: var(--bg2);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   overflow-wrap: break-word;
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Code blocks — Minimal: low-contrast background, no heavy border
+   Code blocks — flat warm stone, sharp 4px radius, zero shadow
    ═══════════════════════════════════════════════════════════════ */
 article pre {
   position: relative;
   background: var(--bg2);
   margin-bottom: var(--p-spacing);
   overflow: hidden;
-  min-height: 2.5em;
+  min-height: 2.6em;
   border-radius: var(--radius);
 }
 article pre > code {
   display: block;
-  padding: 16px;
+  padding: 1rem 3.5rem 1rem 1.2rem;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 0.85em;
-  line-height: 1.45;
+  font-size: 0.84em;
+  line-height: 1.55;
   tab-size: 4;
   -moz-tab-size: 4;
 }
-/* Override hljs background so the pre background shows through */
 article pre > code.hljs {
   background: transparent;
-  padding: 16px;
+  padding: 1rem 3.5rem 1rem 1.2rem;
 }
 
-/* Language badge */
+/* Quiet language indicator */
 article pre > code[data-lang]::before {
   content: attr(data-lang);
   position: absolute;
-  top: 0;
-  right: 0;
-  padding: 0.2em 0.7em;
-  font-size: 0.7em;
+  top: 0.6rem;
+  right: 0.8rem;
+  font-size: 0.66rem;
+  font-weight: 500;
   font-family: var(--font-mono);
   color: var(--tx3);
-  background: var(--bg2);
-  border-left: 1px solid var(--ui1);
-  border-bottom: 1px solid var(--ui1);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   user-select: none;
   pointer-events: none;
-  transition: opacity 0.15s;
+  transition: opacity 0.14s ease;
 }
-/* Fade out language badge on hover so the copy button sits cleanly in the
-   top-right corner without overlapping the first line of code. */
 article pre:hover > code[data-lang]::before { opacity: 0; }
 
-/* Copy button */
+/* Flat frameless copy button */
 .folio-copy-btn {
   position: absolute;
-  top: 0.5em;
-  right: 0.5em;
-  width: 32px;
-  height: 32px;
+  top: 0.45rem;
+  right: 0.45rem;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  border: 1px solid var(--ui1);
-  border-radius: var(--radius);
-  background: var(--bg1);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--tx2);
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.15s, background 0.15s, color 0.15s;
+  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 2;
 }
-article pre:hover .folio-copy-btn { opacity: 1; }
+article pre:hover .folio-copy-btn,
+.folio-copy-btn:focus-visible { opacity: 1; }
 .folio-copy-btn:hover {
-  background: var(--bg2);
+  background: var(--bg3);
   color: var(--tx1);
 }
 .folio-copy-btn.copied {
   opacity: 1;
   color: var(--color-green);
-  border-color: var(--color-green);
 }
-.folio-copy-btn svg { width: 16px; height: 16px; }
+.folio-copy-btn svg { width: 15px; height: 15px; }
 
 /* ═══════════════════════════════════════════════════════════════
-   Blockquotes & admonitions — Minimal: thin left rule, muted text
+   Blockquotes & admonitions — left-ruled editorial marginalia
    ═══════════════════════════════════════════════════════════════ */
 article blockquote {
   margin-bottom: var(--p-spacing);
-  padding-inline-start: var(--nested-padding);
-  border-left: var(--border-width) solid var(--ui2);
+  padding: 0.1rem 0 0.1rem 1.25rem;
+  border-left: 2px solid var(--ui2);
   color: var(--tx2);
   font-style: normal;
 }
 article blockquote > :last-child { margin-bottom: 0; }
 article blockquote blockquote {
-  margin-top: 0.5em;
+  margin-top: 0.65rem;
   color: var(--tx2);
 }
 
-/* GitHub-flavored admonitions rendered as Minimal-style callouts */
+/* Restraint: left pigment rule + barely-there tint, no 4-sided card box */
 article blockquote[class*="admonition-"] {
-  border-left-width: 3px;
+  border-left-width: 2.5px;
   border-radius: 0 var(--radius) var(--radius) 0;
-  padding: 0.5em var(--nested-padding);
+  padding: 0.78rem 1.15rem;
   color: var(--tx1);
 }
-article blockquote.admonition-note      { border-left-color: var(--color-blue);   background: color-mix(in srgb, var(--color-blue) 7%, transparent); }
-article blockquote.admonition-tip       { border-left-color: var(--color-green);  background: color-mix(in srgb, var(--color-green) 7%, transparent); }
-article blockquote.admonition-important { border-left-color: var(--color-purple); background: color-mix(in srgb, var(--color-purple) 7%, transparent); }
-article blockquote.admonition-warning   { border-left-color: var(--color-yellow); background: color-mix(in srgb, var(--color-yellow) 7%, transparent); }
-article blockquote.admonition-caution   { border-left-color: var(--color-red);    background: color-mix(in srgb, var(--color-red) 7%, transparent); }
+article blockquote.admonition-note {
+  border-left-color: var(--color-blue);
+  background: color-mix(in srgb, var(--color-blue) 4.5%, var(--bg1));
+}
+article blockquote.admonition-tip {
+  border-left-color: var(--color-green);
+  background: color-mix(in srgb, var(--color-green) 4.5%, var(--bg1));
+}
+article blockquote.admonition-important {
+  border-left-color: var(--color-purple);
+  background: color-mix(in srgb, var(--color-purple) 4.5%, var(--bg1));
+}
+article blockquote.admonition-warning {
+  border-left-color: var(--color-yellow);
+  background: color-mix(in srgb, var(--color-yellow) 5%, var(--bg1));
+}
+article blockquote.admonition-caution {
+  border-left-color: var(--color-red);
+  background: color-mix(in srgb, var(--color-red) 5%, var(--bg1));
+}
 
 .admonition-title {
   display: flex;
   align-items: center;
-  gap: 0.4em;
+  gap: 0.42em;
+  font-size: 0.86em;
   font-weight: 600;
-  margin-bottom: 0.25em;
+  letter-spacing: 0.015em;
+  margin-bottom: 0.35em;
   text-transform: capitalize;
 }
-.admonition-title svg { width: 16px; height: 16px; flex-shrink: 0; }
-.admonition-note .admonition-title        { color: var(--color-blue); }
-.admonition-tip .admonition-title         { color: var(--color-green); }
-.admonition-important .admonition-title   { color: var(--color-purple); }
-.admonition-warning .admonition-title     { color: var(--color-yellow); }
-.admonition-caution .admonition-title     { color: var(--color-red); }
+.admonition-title svg { width: 15px; height: 15px; flex-shrink: 0; }
+.admonition-note .admonition-title      { color: var(--color-blue); }
+.admonition-tip .admonition-title       { color: var(--color-green); }
+.admonition-important .admonition-title { color: var(--color-purple); }
+.admonition-warning .admonition-title   { color: var(--color-yellow); }
+.admonition-caution .admonition-title   { color: var(--color-red); }
 
 /* ═══════════════════════════════════════════════════════════════
-   Lists
+   Lists & task lists
    ═══════════════════════════════════════════════════════════════ */
 article ul, article ol {
   padding-left: var(--list-indent);
   margin-bottom: var(--p-spacing);
 }
-article li { padding-top: var(--list-spacing); padding-bottom: var(--list-spacing); }
+article li {
+  padding-top: 0.12em;
+  padding-bottom: 0.12em;
+}
 article ul > li::marker,
 article ol > li::marker { color: var(--tx3); }
-article li > p { margin-bottom: 0.25em; }
-article li > ul, article li > ol { margin-bottom: 0; margin-top: 0.25em; }
+article li > p { margin-bottom: 0.35em; }
+article li > ul, article li > ol { margin-bottom: 0.15em; margin-top: 0.25em; }
 
-/* Task list checkboxes (GFM) — Minimal circular checkboxes */
-article li.task-list-item {
-  list-style: none;
-}
+article li.task-list-item { list-style: none; }
 article li.task-list-item > input[type="checkbox"] {
-  margin: 0 6px 0 -2em;
-  vertical-align: middle;
+  margin: 0 0.55em 0 -1.65em;
+  vertical-align: -0.14em;
   appearance: none;
   -webkit-appearance: none;
-  width: 1em;
-  height: 1em;
-  border: 2px solid var(--ui3);
-  border-radius: var(--checkbox-radius);
+  width: 0.98em;
+  height: 0.98em;
+  border: 1.5px solid var(--ui3);
+  border-radius: 3px;
+  background: transparent;
   cursor: default;
   position: relative;
 }
@@ -441,44 +517,56 @@ article li.task-list-item > input[type="checkbox"]:checked {
 article li.task-list-item > input[type="checkbox"]:checked::after {
   content: '';
   position: absolute;
-  left: 0.2em;
-  top: 0.02em;
-  width: 0.35em;
-  height: 0.6em;
-  border: solid var(--sp1);
-  border-width: 0 2px 2px 0;
+  left: 0.25em;
+  top: 0.05em;
+  width: 0.28em;
+  height: 0.54em;
+  border: solid var(--bg1);
+  border-width: 0 1.6px 1.6px 0;
   transform: rotate(45deg);
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Tables — Minimal: thin border grid, tight padding, no heavy header
+   Booktabs three-line tables (三线表 — no outer box, no vertical rules)
    ═══════════════════════════════════════════════════════════════ */
 article .table-wrapper {
   overflow-x: auto;
-  margin-bottom: var(--p-spacing);
+  margin: 1.5rem 0;
 }
 article table {
   border-collapse: collapse;
   width: 100%;
-  margin-bottom: 0;
-  border: var(--border-width) solid var(--ui1);
-  font-size: 0.875em;
+  margin: 0;
+  font-size: 0.89em;
+  border-top: 1.5px solid var(--ui3);
+  border-bottom: 1.5px solid var(--ui3);
 }
 article th, article td {
-  padding: 4px 10px;
+  padding: 0.58rem 0.9rem;
   text-align: left;
-  border: var(--border-width) solid var(--ui1);
+  border: none;
   vertical-align: top;
 }
-article th {
+article th:first-child,
+article td:first-child { padding-left: 0.2rem; }
+article th:last-child,
+article td:last-child { padding-right: 0.2rem; }
+
+article thead th {
   font-weight: 600;
-  background: var(--bg2);
+  font-size: 0.86em;
+  color: var(--tx1);
+  background: transparent;
+  border-bottom: 1px solid var(--ui2);
   white-space: nowrap;
 }
-/* Table cells that contain only a code/link-code element: shrink to
-   content width and never wrap. This prevents short labels like
-   `bigdata/` or `cd foo && bar` from being broken across lines by
-   the table layout. */
+article tbody td {
+  border-bottom: 1px solid var(--ui1);
+}
+article tbody tr:last-child td { border-bottom: none; }
+article tbody tr:hover { background: var(--bg3); }
+
+/* Keep single-code / single-link cells crisp without awkward line wraps */
 article td > code:only-child,
 article td > a:only-child > code {
   white-space: nowrap;
@@ -492,170 +580,166 @@ article td:has(> a:only-child) {
   overflow-wrap: normal;
   word-break: normal;
 }
-article tbody tr:nth-child(even) { background: var(--bg2); }
-article tbody tr:hover { background: var(--bg3); }
-/* Standalone tables (no wrapper) — act as a scroll fallback so wide
-   tables don't break layout if the JS wrapper step failed to run. */
 article > table {
-  margin-bottom: var(--p-spacing);
+  margin: 1.5rem 0;
   overflow-x: auto;
   display: block;
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Images — Minimal: rounded corners; dimmed in dark until hovered
+   Images & lightbox
    ═══════════════════════════════════════════════════════════════ */
 article img {
   max-width: 100%;
   height: auto;
-  border-radius: var(--image-radius);
-  transition: box-shadow 0.2s, opacity 0.3s;
+  border-radius: var(--radius);
+  transition: opacity 0.2s ease;
 }
-/* Standalone images: block-level, centered, with spacing and zoom cursor */
 article > p > img:only-child {
   display: block;
-  margin: 0.5em auto;
+  margin: 1rem auto;
   cursor: zoom-in;
 }
-article > p > img:only-child:hover {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-}
 @media (prefers-color-scheme: dark) {
-  /* Signature Minimal dark behavior: images are muted until hovered */
-  article img { opacity: 0.7; }
-  article img:hover { opacity: 1; }
+  :root:not([data-theme="light"]) article img { opacity: 0.88; }
+  :root:not([data-theme="light"]) article img:hover { opacity: 1; }
 }
+:root[data-theme="dark"] article img { opacity: 0.88; }
+:root[data-theme="dark"] article img:hover { opacity: 1; }
 
-/* Image lightbox */
 .folio-lightbox {
   display: none;
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: rgba(0, 0, 0, 0.85);
+  background: rgba(20, 19, 17, 0.88);
   cursor: zoom-out;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 .folio-lightbox.active { display: flex; }
 .folio-lightbox img {
   max-width: 92vw;
   max-height: 92vh;
   object-fit: contain;
-  border-radius: var(--image-radius);
+  border-radius: var(--radius);
   cursor: zoom-out;
-  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5);
-  animation: folio-zoom-in 0.2s ease-out;
+  animation: folio-zoom-in 0.16s ease-out;
 }
 @keyframes folio-zoom-in {
-  from { transform: scale(0.9); opacity: 0; }
-  to   { transform: scale(1);   opacity: 1; }
+  from { transform: scale(0.96); opacity: 0; }
+  to   { transform: scale(1);    opacity: 1; }
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Horizontal rule — Minimal: hairline
+   Horizontal rule & definition list
    ═══════════════════════════════════════════════════════════════ */
 article hr {
   border: 0;
   height: 1px;
-  padding: 0;
-  margin: 24px 0;
-  background-color: var(--ui2);
+  margin: 2.5rem 0;
+  background: var(--ui1);
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   Definition list (if used via extensions)
-   ═══════════════════════════════════════════════════════════════ */
 article dl { margin-bottom: var(--p-spacing); }
-article dt { font-weight: 600; margin-top: 0.75em; }
+article dt { font-weight: 600; margin-top: 0.85em; }
 article dd { margin-left: 1.5em; margin-bottom: 0.5em; color: var(--tx2); }
 
 /* ═══════════════════════════════════════════════════════════════
-   Footnotes (goldmark extension.Footnote — PHP Markdown Extra style
-   `text[^1]` + `[^1]: definition`). Structure rendered by goldmark:
-     <sup id="fnref:N"><a href="#fn:N" class="footnote-ref">N</a></sup>
-     <div class="footnotes"><hr><ol><li id="fn:N">... <a class="footnote-backref">↩</a></li></ol></div>
+   Footnotes — clean editorial endnotes
    ═══════════════════════════════════════════════════════════════ */
 article .footnotes {
-  margin-top: 2.5em;
-  padding-top: 1em;
+  margin-top: 3.25rem;
+  padding-top: 1.25rem;
   border-top: 1px solid var(--ui1);
-  font-size: 0.85em;
+  font-size: 0.86em;
   color: var(--tx2);
 }
-article .footnotes hr { display: none; } /* replaced by the border-top above */
+article .footnotes hr { display: none; }
 article .footnotes ol {
   padding-left: 1.4em;
   margin-bottom: 0;
 }
 article .footnotes li {
-  padding-top: 0.2em;
-  padding-bottom: 0.2em;
+  padding: 0.25em 0.35em;
+  border-radius: var(--radius-sm);
 }
-article .footnotes li > p {
+article .footnotes li > p { margin-bottom: 0.45rem; }
+article .footnotes li > p:only-of-type {
   display: inline;
   margin: 0;
 }
-/* Reference marker in the body text, e.g. "...end of sentence[1]" */
+article .footnotes li pre { margin: 0.55rem 0 0.4rem; }
+
 article .footnote-ref {
-  font-size: 0.75em;
+  font-size: 1em;
   font-weight: 600;
-  vertical-align: super;
   text-decoration: none;
-  padding: 0 0.1em;
+  padding: 0 0.15em;
 }
-/* Backlink arrow (↩) at the end of a footnote definition */
+article .footnote-ref:hover { text-decoration: underline; }
 article .footnote-backref {
   color: var(--ax1);
   text-decoration: none;
-  margin-left: 0.3em;
+  margin-left: 0.35em;
 }
 article .footnote-backref:hover { text-decoration: underline; }
-/* Briefly highlight the target footnote/reference when jumped to via #fn:N
-   or #fnref:N, mirroring the TOC heading scroll highlight treatment. */
 article .footnotes li:target,
 article sup:target {
   color: var(--tx1);
   background: var(--hl1);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Scroll-sync cursor highlight
+   Scroll-sync cursor highlight (outset margin bar, zero text shift)
    ═══════════════════════════════════════════════════════════════ */
 .folio-cursor-line {
-  background: var(--hl1);
-  border-left: 3px solid var(--ax3);
-  padding-left: 0.5em;
-  margin-left: -0.65em;
-  border-radius: 0 var(--radius) var(--radius) 0;
-  transition: background 0.2s ease, border-color 0.2s ease;
+  background: var(--ax-soft) !important;
+  box-shadow: inset 2.5px 0 0 var(--ax1);
+  padding-left: 0.75rem;
+  margin-left: -0.75rem;
+  padding-right: 0.5rem;
+  margin-right: -0.5rem;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
 }
+article tr.folio-cursor-line,
+article pre.folio-cursor-line,
+article blockquote.folio-cursor-line,
+article .mermaid.folio-cursor-line {
+  padding-left: 0;
+  margin-left: 0;
+  padding-right: 0;
+  margin-right: 0;
+}
+article tr.folio-cursor-line { border-radius: 0; }
 
 /* ═══════════════════════════════════════════════════════════════
-   Status bar
+   Quiet marginalia status (no pill, no glass, no glow)
    ═══════════════════════════════════════════════════════════════ */
 #folio-status {
   position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  background: var(--bg2);
-  border-top: 1px solid var(--ui1);
-  padding: 0.35rem 1rem;
-  font-size: 0.75rem;
-  color: var(--tx2);
+  bottom: 0.7rem;
+  right: 0.95rem;
+  padding: 0.12rem 0.38rem;
+  background: color-mix(in srgb, var(--bg1) 88%, transparent);
+  border-radius: var(--radius-sm);
+  font-size: 0.68rem;
+  color: var(--tx3);
   font-family: var(--font-mono);
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.5em;
+  gap: 0.45em;
+  opacity: 0.55;
+  transition: opacity 0.18s ease;
   z-index: 100;
+  user-select: none;
 }
+#folio-status:hover { opacity: 0.95; }
 .folio-status-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--color-red);
   flex-shrink: 0;
@@ -663,46 +747,71 @@ article sup:target {
 .folio-status-dot.connected { background: var(--color-green); }
 
 /* ═══════════════════════════════════════════════════════════════
-   Disconnected overlay
+   Disconnected banner
    ═══════════════════════════════════════════════════════════════ */
 #folio-overlay {
   display: none;
   position: fixed;
   top: 0; left: 0; right: 0;
   background: var(--color-red);
-  color: var(--sp1);
+  color: #faf9f5;
   text-align: center;
   padding: 0.4rem 1rem;
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   font-weight: 500;
   z-index: 999;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 #folio-overlay.disconnected { display: block; }
 
 /* ═══════════════════════════════════════════════════════════════
-   Mermaid diagrams
+   Mermaid diagrams & KaTeX math
    ═══════════════════════════════════════════════════════════════ */
 .mermaid {
   text-align: center;
-  margin: 1.25em 0;
+  margin: 1.6rem 0;
+  padding: 0.75rem 0.25rem;
   overflow-x: auto;
-  /* 无背景无边框，避免跟代码块撞脸；图本身就是视觉主体 */
   background: transparent;
   border: none;
-  padding: 0.5em 0;
-  border-radius: 0;
 }
 .mermaid svg {
   max-width: 100%;
-  /* 约束图高度，避免复杂图撑满全屏；超过则内部滚动 */
-  max-height: 480px;
+  max-height: 500px;
   height: auto;
 }
+/* Override Mermaid's injected `#mermaid-xxx` SVG styles (using `#content` so
+   specificity 1,2,2 beats Mermaid's `#id .class !important` rules). */
+#content .mermaid svg .section0, #content .mermaid svg .section2 { fill: var(--bg2) !important; }
+#content .mermaid svg .section1, #content .mermaid svg .section3 { fill: var(--bg1) !important; }
+#content .mermaid svg .sectionTitle0, #content .mermaid svg .sectionTitle1,
+#content .mermaid svg .sectionTitle2, #content .mermaid svg .sectionTitle3 { fill: var(--tx2) !important; }
+#content .mermaid svg .taskText,
+#content .mermaid svg .taskTextOutsideRight,
+#content .mermaid svg .taskTextOutsideLeft {
+  fill: var(--tx1) !important;
+}
+#content .mermaid svg .done0, #content .mermaid svg .done1,
+#content .mermaid svg .done2, #content .mermaid svg .done3 {
+  fill: var(--bg2) !important;
+  stroke: var(--ui2) !important;
+}
+#content .mermaid svg text.doneText0, #content .mermaid svg text.doneText1,
+#content .mermaid svg text.doneText2, #content .mermaid svg text.doneText3 {
+  fill: var(--tx2) !important;
+}
+#content .mermaid svg .active0, #content .mermaid svg .active1,
+#content .mermaid svg .active2, #content .mermaid svg .active3 {
+  fill: var(--ax1) !important;
+  stroke: var(--ax1) !important;
+}
+#content .mermaid svg text.activeText0, #content .mermaid svg text.activeText1,
+#content .mermaid svg text.activeText2, #content .mermaid svg text.activeText3 {
+  fill: #faf9f5 !important;
+}
+#content .mermaid svg .grid .tick line { stroke: var(--ui1) !important; }
+#content .mermaid svg .grid .tick text { fill: var(--tx3) !important; }
+#content .mermaid svg .titleText { fill: var(--tx1) !important; }
 
-/* ═══════════════════════════════════════════════════════════════
-   KaTeX overrides
-   ═══════════════════════════════════════════════════════════════ */
 .folio-math-block {
   margin-bottom: var(--p-spacing);
   overflow-x: auto;
@@ -711,152 +820,121 @@ article sup:target {
 .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 0.75em 0;
-  margin: 0.5em 0;
+  padding: 0.55rem 0;
+  margin: 0.35rem 0;
 }
-.katex { font-size: 1.1em; }
+.katex { font-size: 1.06em; }
 
 /* ═══════════════════════════════════════════════════════════════
-   Details / Summary (HTML passthrough)
-   设计参考 GitHub Primer / Vercel Geist 的 <details> 渲染：
-     · 标题栏：hover 有柔和底色反馈，展开时底部 hairline 分隔
-     · 内容区：用 padding 统一呼吸感，内部元素 margin 收紧
-     · 嵌套代码块/表格：允许突破 padding，避免双层内缩 + 横向滚动
-     · 与代码块（实心灰底无标题）、blockquote（无标题无箭头）明确区分
-   Minimal 源码不定义 <details>（Obsidian 用 callout div），folio 自行实现。
+   Details / Summary — clean horizontal-ruled fold (no card box)
    ═══════════════════════════════════════════════════════════════ */
 article details {
   margin-bottom: var(--p-spacing);
   background: transparent;
-  border: 1px solid var(--ui2);
-  border-left: 3px solid var(--ax1);
-  border-radius: 0 var(--radius) var(--radius) 0;
-  padding: 0;
-  overflow: hidden;
+  border-top: 1px solid var(--ui1);
+  border-bottom: 1px solid var(--ui1);
+}
+article details + details {
+  margin-top: calc(-1 * var(--p-spacing) - 1px);
 }
 
-/* ── 标题栏 ─────────────────────────────────────────── */
 article summary {
   cursor: pointer;
   font-weight: 600;
-  padding: 0.6em 1em;
+  font-size: 0.94em;
+  padding: 0.7rem 0.2rem;
   user-select: none;
   list-style: none;
   color: var(--tx1);
   display: flex;
   align-items: center;
+  gap: 0.6em;
   background: transparent;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: color 0.14s ease;
   outline: none;
 }
-article summary:hover {
-  background: var(--bg3);
-  color: var(--ax1);
-}
+article summary:hover { color: var(--ax1); }
 article summary:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--ax3);
+  outline: 1.5px solid var(--ax1);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
-/* 折叠/展开指示器 */
 article summary::-webkit-details-marker { display: none; }
+
 article summary::before {
-  content: '▸';
+  content: '';
   display: inline-block;
-  width: 1em;
-  margin-right: 0.4em;
-  color: var(--ax1);
-  transition: transform 0.15s ease;
-  font-size: 0.8em;
+  width: 5.5px;
+  height: 5.5px;
+  border-right: 1.5px solid var(--tx3);
+  border-bottom: 1.5px solid var(--tx3);
+  transform: rotate(-45deg);
+  transition: transform 0.16s ease, border-color 0.14s ease;
   flex-shrink: 0;
+  margin-left: 2px;
 }
-article details[open] > summary {
-  border-bottom: 1px solid var(--ui1);
-}
+article summary:hover::before { border-color: var(--ax1); }
 article details[open] > summary::before {
-  transform: rotate(90deg);
+  transform: rotate(45deg);
+  border-color: var(--ax1);
 }
 
-/* ── 内容区 ───────────────────────────────────────────
-   不缩进：折叠块已有边框 + 色条 + 标题栏作为视觉容器。
-   · 文字元素左右 padding 1em，与标题栏对齐
-   · 列表（ul/ol）需要更大左 padding（2em）容纳项目符号
-   · 代码块/表格/图片保留 padding，与边框留间距，不突破
-   · 上下留足呼吸空间（1.25em） */
 article details[open] > :not(summary) {
-  margin: 0;
+  margin-left: 1.25rem;
 }
-article details[open] > :not(summary):first-child {
-  margin-top: 1.25em;
-}
-article details[open] > :not(summary) + :not(summary) {
-  margin-top: 0.75em;
-}
-/* 列表需要更大左 padding 容纳项目符号，避免符号贴边框 */
-article details[open] > ul,
-article details[open] > ol {
-  padding-left: 2em;
-  padding-right: 1em;
-}
-/* 代码块：用 margin 让背景框本身离 details 边框更远（不是 padding，
-   padding 只影响 pre 内部到 code 的距离，不会让 pre 背景远离边框） */
-article details[open] > pre {
-  margin-left: 1.5em;
-  margin-right: 1.5em;
-}
-/* 收紧内部文本元素自带的 margin-bottom */
-article details[open] > p,
-article details[open] > ul,
-article details[open] > ol,
-article details[open] > blockquote {
-  margin-bottom: 0.6em;
+article details[open] > summary + * {
+  margin-top: 0.35rem;
 }
 article details[open] > :not(summary):last-child {
-  margin-bottom: 0.5em;
+  margin-bottom: 0.95rem;
 }
-/* 文本元素：左右 padding 与标题栏（1em）对齐 */
-article details[open] > p,
-article details[open] > blockquote {
-  padding-left: 1em;
-  padding-right: 1em;
-}
-/* 表格容器：保留与边框的间距 */
-article details[open] > .table-wrapper {
-  padding-left: 1em;
-  padding-right: 1em;
+article details[open] > ul,
+article details[open] > ol {
+  padding-left: 1.5em;
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Table of Contents (TOC) — floating toggle button + slide-out panel.
-   Built from the heading structure of the rendered document (h1–h6),
-   using the id attributes the Go renderer assigns to each heading.
+   Frameless margin controls & flat paper TOC drawer
    ═══════════════════════════════════════════════════════════════ */
-.folio-toc-toggle {
+.folio-toolbar {
   position: fixed;
-  top: 1.25rem;
+  top: 1.15rem;
   right: 1.25rem;
-  width: 40px;
-  height: 40px;
-  border: 1px solid var(--ui1);
-  border-radius: 50%;
-  background: var(--bg1);
-  color: var(--tx2);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  z-index: 500;
+}
+
+.folio-tool-btn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--tx3);
   cursor: pointer;
-  display: none; /* shown via JS once headings are found */
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-  z-index: 500;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
-.folio-toc-toggle.visible { display: flex; }
-.folio-toc-toggle:hover {
+.folio-tool-btn:hover {
   background: var(--bg2);
   color: var(--tx1);
 }
-.folio-toc-toggle.active {
-  color: var(--ax1);
-  border-color: var(--ax1);
+.folio-tool-btn:focus { outline: none; }
+.folio-tool-btn:focus-visible {
+  outline: 1.5px solid var(--ax1);
+  outline-offset: 2px;
 }
-.folio-toc-toggle svg { width: 18px; height: 18px; }
+.folio-tool-btn.active {
+  color: var(--ax1);
+}
+.folio-tool-btn svg { width: 16px; height: 16px; }
+
+.folio-toc-toggle { display: none; }
+.folio-toc-toggle.visible { display: inline-flex; }
 
 .folio-toc-panel {
   position: fixed;
@@ -864,15 +942,14 @@ article details[open] > .table-wrapper {
   right: 0;
   bottom: 0;
   width: 280px;
-  max-width: 80vw;
+  max-width: 82vw;
   background: var(--bg1);
   border-left: 1px solid var(--ui1);
-  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.1);
   z-index: 600;
   display: flex;
   flex-direction: column;
   transform: translateX(100%);
-  transition: transform 0.2s ease;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .folio-toc-panel.open { transform: translateX(0); }
 
@@ -880,74 +957,73 @@ article details[open] > .table-wrapper {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 1.1rem;
+  padding: 1.05rem 1.2rem;
   border-bottom: 1px solid var(--ui1);
   flex-shrink: 0;
 }
 .folio-toc-title {
-  font-size: 0.8rem;
+  font-size: 0.72rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--tx2);
+  letter-spacing: 0.08em;
+  color: var(--tx3);
 }
 .folio-toc-close {
   width: 26px;
   height: 26px;
   border: none;
   background: transparent;
-  color: var(--tx2);
+  color: var(--tx3);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 .folio-toc-close:hover { background: var(--bg2); color: var(--tx1); }
-.folio-toc-close svg { width: 16px; height: 16px; }
+.folio-toc-close svg { width: 15px; height: 15px; }
 
 .folio-toc-list {
   list-style: none;
   overflow-y: auto;
-  padding: 0.5rem 0;
+  padding: 0.65rem 0;
   flex: 1;
 }
 .folio-toc-list li { padding: 0; }
 .folio-toc-list a {
   display: block;
-  padding: 0.35rem 1.1rem;
-  font-size: 0.85rem;
-  line-height: 1.4;
+  padding: 0.34rem 1.2rem;
+  font-size: 0.83rem;
+  line-height: 1.45;
   color: var(--tx2);
   text-decoration: none;
   border-left: 2px solid transparent;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .folio-toc-list a:hover {
-  background: var(--bg2);
   color: var(--tx1);
+  background: var(--bg3);
 }
 .folio-toc-list a.active {
   color: var(--ax1);
   border-left-color: var(--ax1);
-  background: var(--bg2);
-  font-weight: 500;
+  font-weight: 550;
 }
-/* Indent nested levels relative to the shallowest heading level found. */
-.folio-toc-list a[data-toc-level="1"] { padding-left: 1.1rem; }
-.folio-toc-list a[data-toc-level="2"] { padding-left: 1.85rem; }
+.folio-toc-list a[data-toc-level="1"] { padding-left: 1.2rem; }
+.folio-toc-list a[data-toc-level="2"] { padding-left: 1.9rem; }
 .folio-toc-list a[data-toc-level="3"] { padding-left: 2.6rem; }
-.folio-toc-list a[data-toc-level="4"] { padding-left: 3.35rem; }
-.folio-toc-list a[data-toc-level="5"] { padding-left: 4.1rem; font-size: 0.8rem; }
-.folio-toc-list a[data-toc-level="6"] { padding-left: 4.85rem; font-size: 0.8rem; }
+.folio-toc-list a[data-toc-level="4"] { padding-left: 3.3rem; }
+.folio-toc-list a[data-toc-level="5"] { padding-left: 4.0rem; font-size: 0.79rem; }
+.folio-toc-list a[data-toc-level="6"] { padding-left: 4.7rem; font-size: 0.79rem; }
 
 .folio-toc-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.15);
+  background: rgba(25, 24, 22, 0.14);
   z-index: 550;
   display: none;
 }
@@ -957,21 +1033,24 @@ article details[open] > .table-wrapper {
    Print styles
    ═══════════════════════════════════════════════════════════════ */
 @media print {
-  body { padding: 0; max-width: none; }
+  .folio-main { padding: 0; max-width: none; }
   #folio-status, #folio-overlay, .folio-copy-btn,
-  .folio-toc-toggle, .folio-toc-panel, .folio-toc-backdrop { display: none !important; }
-  article pre { break-inside: avoid; }
-  article img { break-inside: avoid; opacity: 1; }
-  .folio-cursor-line { background: none; border-left: none; padding-left: 0; margin-left: 0; }
+  .folio-toolbar, .folio-toc-panel, .folio-toc-backdrop,
+  .folio-heading-anchor { display: none !important; }
+  article pre, article img, article .table-wrapper { break-inside: avoid; }
+  article img { opacity: 1 !important; }
+  .folio-cursor-line { background: none !important; box-shadow: none !important; padding-left: 0; margin-left: 0; }
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Responsive tweaks (single breakpoint — kept together so all
-   small-screen overrides are visible in one place)
+   Responsive tweaks
    ═══════════════════════════════════════════════════════════════ */
-@media (max-width: 600px) {
-  body { padding: 1rem 0.75rem 3.5rem; }
-  article pre > code { font-size: 0.8em; padding: 0.75em 1em; }
-  article th, article td { padding: 0.4em 0.6em; }
-  .folio-toc-toggle { top: 0.75rem; right: 0.75rem; }
+@media (max-width: 640px) {
+  .folio-main { padding: 2rem 1rem 4.5rem; }
+  article h1 { font-size: 1.55rem; }
+  article h2 { font-size: 1.25rem; }
+  article pre > code { font-size: 0.8em; padding: 0.85rem 2.75rem 0.85rem 1rem; }
+  article th, article td { padding: 0.48rem 0.65rem; }
+  .folio-toolbar { top: 0.75rem; right: 0.75rem; }
+  .folio-heading-anchor { display: none; }
 }

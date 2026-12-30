@@ -72,7 +72,7 @@ func (idx *lineIndex) lineAt(offset int) int {
 func NewRenderer() *Renderer {
 	return &Renderer{
 		md: goldmark.New(
-			goldmark.WithExtensions(extension.GFM, extension.Footnote, &mathExtension{}),
+			goldmark.WithExtensions(extension.GFM, extension.Footnote, &mathExtension{}, &markExtension{}),
 			goldmark.WithRendererOptions(
 				ghtml.WithUnsafe(),
 				renderer.WithNodeRenderers(
